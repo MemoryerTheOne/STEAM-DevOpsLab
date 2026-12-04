@@ -115,6 +115,8 @@ def evaluate_function(output, positives, negatives):
 
 
 def get_metrics(metrics_name,total_result):
+    if not total_result:
+        return 0.0
     if metrics_name == 'recall@5':
         recall5 = 0.0
         for i in total_result:
