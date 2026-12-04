@@ -8,7 +8,12 @@ import torch.optim as optim
 from torch import nn
 from model import model
 from dataLoader import TrainDataset, ValidDataset, TestDataset
-from script import init_seeds, xavier_init, seqs_normalization, seqs_normalization_test, evaluate_function, get_metrics, cal_similarity, stat_operation
+from script import (
+    init_seeds, xavier_init, seqs_normalization, seqs_normalization_test,
+    evaluate_function, evaluate_full_ranking, evaluate_by_popularity_buckets,
+    get_metrics, cal_similarity, stat_operation,
+)
+from rollback import build_cooccurrence_graph, build_item_popularity, iterative_correct
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
@@ -34,6 +39,15 @@ if __name__ == '__main__':
     parser.add_argument('-mi', type=int, default=5, help='max_insert_num')
     parser.add_argument('-mb', type=float, default=0.5, help='mask_prob')
     parser.add_argument('-p', type=float, nargs='+', default=[0.4, 0.9], help='plist')  # for correction tasks, <= plist[0] -> keep, plist[0]<&<=plist[1] -> delete, plist[1]< -> insert
+    parser.add_argument('--rounds', type=int, default=1, help='number of iterative correction rounds at inference')
+    parser.add_argument('--rollback', action='store_true', default=False, help='enable label-free PLL rollback check')
+    parser.add_argument('--rollback_margin', type=float, default=0.0, help='minimum PLL gain required to accept edit')
+    parser.add_argument('--rollback_level', type=str, default='seq', choices=['seq', 'edit'], help='sequence-level or edit-level rollback')
+    parser.add_argument('--pop_aware', action='store_true', default=False, help='stricter delete threshold for rare items')
+    parser.add_argument('--graph_check', action='store_true', default=False, help='train-only co-occurrence PMI check for inserts/deletes')
+    parser.add_argument('--full_ranking', action='store_true', default=False, help='also compute full-ranking metrics separately')
+    parser.add_argument('--log_buckets', action='store_true', default=False, help='also log metrics per 5 train popularity buckets')
+    parser.add_argument('--seed', type=int, default=0, help='random seed')
     args = parser.parse_args()
     train_file = args.tf
     valid_file = args.vf
@@ -58,7 +72,17 @@ if __name__ == '__main__':
     mask_prob = args.mb
     plist = args.p
 
-    init_seeds()
+    init_seeds(args.seed)
+
+    use_multiround_pipeline = (
+        args.rounds > 1 or args.rollback or args.pop_aware or args.graph_check
+    )
+    pop_stats = None
+    cooc_graph = None
+    if mode in ('valid', 'test') and (args.pop_aware or args.log_buckets):
+        pop_stats = build_item_popularity(train_file, item_num, num_buckets=5)
+    if mode in ('valid', 'test') and args.graph_check:
+        cooc_graph = build_cooccurrence_graph(train_file, item_num)
 
     if mode == 'train':
         if not os.path.exists(save_path):
@@ -216,8 +240,25 @@ if __name__ == '__main__':
                     result = evaluate_function(recommender_output, target, valid_neg)
                     total_result.extend(result)
                     # corrected sequence
-                    full_layer_output_ori, insert_net_output_ori = model.corrector_inference(leave_one_seq)
-                    modified_leave_one_seqs = model.seqs_correction(full_layer_output_ori, insert_net_output_ori,leave_one_seq)
+                    if not use_multiround_pipeline:
+                        full_layer_output_ori, insert_net_output_ori = model.corrector_inference(leave_one_seq)
+                        modified_leave_one_seqs = model.seqs_correction(full_layer_output_ori, insert_net_output_ori, leave_one_seq)
+                    else:
+                        modified_leave_one_seqs, _ = iterative_correct(
+                            model=model,
+                            leave_one_seq=leave_one_seq,
+                            item_num=item_num,
+                            modified_max_seqs_len=modified_max_seqs_len,
+                            max_insert_num=max_insert_num,
+                            rounds=args.rounds,
+                            use_rollback=args.rollback,
+                            rollback_margin=args.rollback_margin,
+                            rollback_level=args.rollback_level,
+                            pop_aware=args.pop_aware,
+                            pop_stats=pop_stats,
+                            graph_check=args.graph_check,
+                            cooc_graph=cooc_graph,
+                        )
                     modified_masked_seqs = seqs_normalization_test(modified_leave_one_seqs, modified_max_seqs_len, item_num)
                     if torch.cuda.is_available():
                         modified_masked_seqs = modified_masked_seqs.cuda()
@@ -292,6 +333,10 @@ if __name__ == '__main__':
             step = 0
             total_result = []
             total_result_modified = []
+            total_result_full = []
+            total_result_full_modified = []
+            all_targets = []
+            round_stats_agg = {}
             model.load_state_dict(torch.load(save_path + 'model/steam-' + str(epoch) + '.pth'))
             with torch.no_grad():
                 for batch in dataloader:
@@ -302,14 +347,51 @@ if __name__ == '__main__':
                         masked_seq = masked_seq.cuda()
                         leave_one_seq = leave_one_seq.cuda()
                         target = target.cuda()
+                    all_targets.extend(target.tolist())
                     # original sequence
                     recommender_output = model.forward(masked_seq)
                     recommender_output = recommender_output[masked_seq == item_num - 1]
                     result = evaluate_function(recommender_output, target, test_neg)
                     total_result.extend(result)
+                    if args.full_ranking:
+                        total_result_full.extend(evaluate_full_ranking(recommender_output, target, item_num))
                     # corrected sequence
-                    full_layer_output_ori, insert_net_output_ori = model.corrector_inference(leave_one_seq)
-                    modified_leave_one_seqs = model.seqs_correction(full_layer_output_ori, insert_net_output_ori,leave_one_seq)
+                    if not use_multiround_pipeline:
+                        full_layer_output_ori, insert_net_output_ori = model.corrector_inference(leave_one_seq)
+                        modified_leave_one_seqs = model.seqs_correction(full_layer_output_ori, insert_net_output_ori, leave_one_seq)
+                        operation = stat_operation(full_layer_output_ori, leave_one_seq)
+                        operation_list.extend(operation)
+                    else:
+                        modified_leave_one_seqs, batch_round_stats = iterative_correct(
+                            model=model,
+                            leave_one_seq=leave_one_seq,
+                            item_num=item_num,
+                            modified_max_seqs_len=modified_max_seqs_len,
+                            max_insert_num=max_insert_num,
+                            rounds=args.rounds,
+                            use_rollback=args.rollback,
+                            rollback_margin=args.rollback_margin,
+                            rollback_level=args.rollback_level,
+                            pop_aware=args.pop_aware,
+                            pop_stats=pop_stats,
+                            graph_check=args.graph_check,
+                            cooc_graph=cooc_graph,
+                        )
+                        for rs in batch_round_stats:
+                            r = rs['round']
+                            if r not in round_stats_agg:
+                                round_stats_agg[r] = {
+                                    'round': r, 'num_seqs': 0, 'num_changed': 0,
+                                    'edits_proposed': 0, 'edits_accepted': 0,
+                                    'edits_rolled_back': 0, 'runtime_sec': 0.0,
+                                }
+                            agg = round_stats_agg[r]
+                            agg['num_seqs'] += rs['num_seqs']
+                            agg['num_changed'] += rs['num_changed']
+                            agg['edits_proposed'] += rs['edits_proposed']
+                            agg['edits_accepted'] += rs['edits_accepted']
+                            agg['edits_rolled_back'] += rs['edits_rolled_back']
+                            agg['runtime_sec'] += rs['runtime_sec']
                     modified_masked_seqs = seqs_normalization_test(modified_leave_one_seqs, modified_max_seqs_len, item_num)
                     if torch.cuda.is_available():
                         modified_masked_seqs = modified_masked_seqs.cuda()
@@ -317,10 +399,10 @@ if __name__ == '__main__':
                     recommender_modified_output = recommender_modified_output[modified_masked_seqs == item_num - 1]
                     result_modified = evaluate_function(recommender_modified_output, target, test_neg)
                     total_result_modified.extend(result_modified)
+                    if args.full_ranking:
+                        total_result_full_modified.extend(evaluate_full_ranking(recommender_modified_output, target, item_num))
                     similarity = cal_similarity(masked_seq, modified_masked_seqs)
                     similarity_list.extend(similarity)
-                    operation = stat_operation(full_layer_output_ori, leave_one_seq)
-                    operation_list.extend(operation)
             # metrics of original sequence
             total_result_dict = {'epoch': epoch}
             total_result_dict['recall@5'] = get_metrics('recall@5', total_result)
@@ -349,10 +431,47 @@ if __name__ == '__main__':
             fw2.write(str(total_result_dict_modified) + '\n')
 
             operation_list = np.array(operation_list)
-            operation_list = operation_list.sum(0)/operation_list.sum()
-            similarity_result = {'similarity': sum(similarity_list) / len(similarity_list), 'operation': operation_list.tolist()}
+            if operation_list.size > 0 and operation_list.sum() > 0:
+                operation_list = (operation_list.sum(0) / operation_list.sum()).tolist()
+            else:
+                operation_list = [0.0, 0.0, 0.0]
+            similarity_result = {'similarity': sum(similarity_list) / len(similarity_list), 'operation': operation_list}
             print(str(similarity_result))
             fw3.write(str(similarity_result) + '\n')
+
+            if round_stats_agg:
+                for r in sorted(round_stats_agg.keys()):
+                    agg = round_stats_agg[r]
+                    pct = 100.0 * agg['num_changed'] / max(1, agg['num_seqs'])
+                    print(
+                        f"Round {r}: changed={pct:.2f}% ({agg['num_changed']}/{agg['num_seqs']}), "
+                        f"accepted={agg['edits_accepted']}, rolled_back={agg['edits_rolled_back']}, "
+                        f"time={agg['runtime_sec']:.2f}s"
+                    )
+
+            if args.full_ranking:
+                full_ori_dict = {
+                    'epoch': epoch, 'protocol': 'full_ranking_ori',
+                    'recall@5': get_metrics('recall@5', total_result_full),
+                    'recall@10': get_metrics('recall@10', total_result_full),
+                    'mrr@5': get_metrics('mrr@5', total_result_full),
+                    'mrr@10': get_metrics('mrr@10', total_result_full),
+                }
+                full_mod_dict = {
+                    'epoch': epoch, 'protocol': 'full_ranking_mod',
+                    'recall@5': get_metrics('recall@5', total_result_full_modified),
+                    'recall@10': get_metrics('recall@10', total_result_full_modified),
+                    'mrr@5': get_metrics('mrr@5', total_result_full_modified),
+                    'mrr@10': get_metrics('mrr@10', total_result_full_modified),
+                }
+                print(full_ori_dict)
+                print(full_mod_dict)
+
+            if args.log_buckets and pop_stats is not None:
+                bucket_ori = evaluate_by_popularity_buckets(total_result, all_targets, pop_stats['item_bucket'])
+                bucket_mod = evaluate_by_popularity_buckets(total_result_modified, all_targets, pop_stats['item_bucket'])
+                print({'epoch': epoch, 'buckets_ori': bucket_ori})
+                print({'epoch': epoch, 'buckets_mod': bucket_mod})
 
             with open(save_path + 'test_result_' + str(epoch) + '.txt', 'w') as f:
                 for result in total_result:

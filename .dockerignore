@@ -1,0 +1,16 @@
+.git
+.github
+.gitignore
+.venv
+frontend/.venv
+venv
+env
+__pycache__
+*.py[cod]
+*$py.class
+*.egg-info
+.pytest_cache
+*.log
+results_summary.csv
+save_*
+frontend/node_modules

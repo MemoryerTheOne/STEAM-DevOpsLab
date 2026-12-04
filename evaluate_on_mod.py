@@ -8,13 +8,18 @@ import torch.optim as optim
 from torch import nn
 from model import model
 from dataLoader import TrainDataset, ValidDataset, TestDataset
-from script import init_seeds, xavier_init, seqs_normalization, seqs_normalization_test, evaluate_function, get_metrics, \
-    cal_similarity, stat_operation
+from script import (
+    init_seeds, xavier_init, seqs_normalization, seqs_normalization_test,
+    evaluate_function, evaluate_full_ranking, evaluate_by_popularity_buckets,
+    get_metrics, cal_similarity, stat_operation,
+)
+from rollback import build_cooccurrence_graph, build_item_popularity, iterative_correct
 
 if __name__ == '__main__':
 
     parser = argparse.ArgumentParser()
 
+    parser.add_argument('-tf', type=str, default='./Beauty/train.dat', help='path of training dataset (for train-only pop/graph)')
     parser.add_argument('-ef', type=str, default='./Beauty/test.dat', help='path of test dataset')
     parser.add_argument('-en', type=str, default='./Beauty/test_neg.dat', help='path of test dataset(negative instance)')
     parser.add_argument('-b', type=int, default=256, help='batch_size')
@@ -28,6 +33,15 @@ if __name__ == '__main__':
     parser.add_argument('-mml', type=int, default=60, help='modified_max_seqs_len')
     parser.add_argument('-mi', type=int, default=5, help='max_insert_num')
     parser.add_argument('-e', type=int, help='epoch to be evaluate')
+    parser.add_argument('--rounds', type=int, default=1, help='number of iterative correction rounds at inference')
+    parser.add_argument('--rollback', action='store_true', default=False, help='enable label-free PLL rollback check')
+    parser.add_argument('--rollback_margin', type=float, default=0.0, help='minimum PLL gain required to accept edit')
+    parser.add_argument('--rollback_level', type=str, default='seq', choices=['seq', 'edit'], help='sequence-level or edit-level rollback')
+    parser.add_argument('--pop_aware', action='store_true', default=False, help='stricter delete threshold for rare items')
+    parser.add_argument('--graph_check', action='store_true', default=False, help='train-only co-occurrence PMI check for inserts/deletes')
+    parser.add_argument('--full_ranking', action='store_true', default=False, help='also compute full-ranking metrics separately')
+    parser.add_argument('--log_buckets', action='store_true', default=False, help='also log metrics per 5 train popularity buckets')
+    parser.add_argument('--seed', type=int, default=0, help='random seed')
     args = parser.parse_args()
     test_file = args.ef
     test_neg_file = args.en
@@ -43,7 +57,13 @@ if __name__ == '__main__':
     max_insert_num = args.mi
     epoch = args.e
 
-    init_seeds()
+    init_seeds(args.seed)
+
+    use_multiround_pipeline = (
+        args.rounds > 1 or args.rollback or args.pop_aware or args.graph_check
+    )
+    pop_stats = build_item_popularity(args.tf, item_num, num_buckets=5) if (args.pop_aware or args.log_buckets) else None
+    cooc_graph = build_cooccurrence_graph(args.tf, item_num) if args.graph_check else None
 
     dataset = TestDataset(test_file, test_neg_file, item_num, modified_max_seqs_len)
     dataloader = Data.DataLoader(dataset, batch_size=batch_size, shuffle=False, num_workers=4)
@@ -75,9 +95,26 @@ if __name__ == '__main__':
             recommender_output = recommender_output[masked_seq == item_num - 1]
             result = evaluate_function(recommender_output, target, test_neg)
             # corrected sequence
-            full_layer_output_ori, insert_net_output_ori = model.corrector_inference(leave_one_seq)
-            modified_leave_one_seqs = model.seqs_correction(full_layer_output_ori, insert_net_output_ori,
-                                                            leave_one_seq)
+            if not use_multiround_pipeline:
+                full_layer_output_ori, insert_net_output_ori = model.corrector_inference(leave_one_seq)
+                modified_leave_one_seqs = model.seqs_correction(full_layer_output_ori, insert_net_output_ori,
+                                                                leave_one_seq)
+            else:
+                modified_leave_one_seqs, _ = iterative_correct(
+                    model=model,
+                    leave_one_seq=leave_one_seq,
+                    item_num=item_num,
+                    modified_max_seqs_len=modified_max_seqs_len,
+                    max_insert_num=max_insert_num,
+                    rounds=args.rounds,
+                    use_rollback=args.rollback,
+                    rollback_margin=args.rollback_margin,
+                    rollback_level=args.rollback_level,
+                    pop_aware=args.pop_aware,
+                    pop_stats=pop_stats,
+                    graph_check=args.graph_check,
+                    cooc_graph=cooc_graph,
+                )
             modified_masked_seqs = seqs_normalization_test(modified_leave_one_seqs, modified_max_seqs_len, item_num)
             if torch.cuda.is_available():
                 modified_masked_seqs = modified_masked_seqs.cuda()

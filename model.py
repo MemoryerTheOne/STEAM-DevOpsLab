@@ -231,7 +231,7 @@ class model(torch.nn.Module):
 
         return recommender_output
 
-    def corrector_inference(self, input_seqs):
+    def corrector_inference(self, input_seqs, return_probs=False):
         """
         Correct the original sequence by the corrector model
         return: sequence after correcting the original sequence
@@ -246,6 +246,8 @@ class model(torch.nn.Module):
         decisions = full_layer_output.argmax(-1)  # (seqs_len, batch_size)
 
         decisions = torch.transpose(decisions, 0, 1)  # (batch_size, seqs_len)
+
+        probs = torch.softmax(torch.transpose(full_layer_output, 0, 1), dim=-1) if return_probs else None
 
         encoder_output = torch.transpose(encoder_output, 0, 1)  # (batch_size, seqs_len, emb_size)
 
@@ -292,6 +294,8 @@ class model(torch.nn.Module):
 
         insert_seqs = torch.reshape(insert_seqs, (decisions.shape[0], decisions.shape[1], -1))  # (batch_size,seqs_len,max_insert_size)
 
+        if return_probs:
+            return decisions, insert_seqs, probs
         return decisions, insert_seqs
 
     def seqs_correction(self, decisions, insert_seqs, input_seqs):
@@ -372,6 +376,48 @@ class model(torch.nn.Module):
 
         return modified_seqs
 
+    def compute_pll(self, seqs, chunk_size=512):
+        """
+        Compute label-free pseudo-log-likelihood (PLL) for each sequence in `seqs`.
+        Masks each valid item in turn (batched), predicts it with the recommender
+        (`self.forward`), and averages the log-probabilities of the true items.
+        Never accesses any ground-truth test target.
+
+        :param seqs: Tensor of shape (batch_size, seq_len), padded with 0.
+        :param chunk_size: Max masked instances per forward pass.
+        :return: Tensor of shape (batch_size,) with mean log-prob per sequence.
+        """
+        batch_size = seqs.size(0)
+        mask_id = self.item_num - 1
+        eos_id = self.item_num - 2
+        valid_b, valid_t = torch.where((seqs != 0) & (seqs != mask_id) & (seqs != eos_id))
+
+        if valid_b.numel() == 0:
+            return torch.zeros(batch_size, device=seqs.device, dtype=torch.float)
+
+        total_n = valid_b.numel()
+        log_probs_all = torch.empty(total_n, device=seqs.device, dtype=torch.float)
+
+        for start in range(0, total_n, chunk_size):
+            end = min(start + chunk_size, total_n)
+            b_idx = valid_b[start:end]
+            t_idx = valid_t[start:end]
+            masked_batch = seqs[b_idx].clone()
+            row_idx = torch.arange(end - start, device=seqs.device)
+            targets = masked_batch[row_idx, t_idx]
+            masked_batch[row_idx, t_idx] = mask_id
+
+            logits = self.forward(masked_batch)  # (chunk, seq_len, item_num)
+            pos_logits = logits[row_idx, t_idx, :]  # (chunk, item_num)
+            pos_log_probs = torch.log_softmax(pos_logits, dim=-1)
+            log_probs_all[start:end] = pos_log_probs[row_idx, targets]
+
+        pll_sum = torch.zeros(batch_size, device=seqs.device, dtype=torch.float)
+        counts = torch.zeros(batch_size, device=seqs.device, dtype=torch.float)
+        pll_sum.index_add_(0, valid_b, log_probs_all)
+        counts.index_add_(0, valid_b, torch.ones_like(log_probs_all))
+        return pll_sum / counts.clamp(min=1.0)
+
     def seq_correction_only_insert(self, decisions, insert_seqs, input_seqs):
         # Apply the insert operation to the sequence only
 
@@ -420,3 +466,45 @@ class model(torch.nn.Module):
                                            modified_seqs[i]))  # filter padding, EOS, mask token
 
         return modified_seqs
+
+    def compute_pll(self, seqs, chunk_size=512):
+        """
+        Compute label-free pseudo-log-likelihood (PLL) for each sequence in `seqs`.
+        Masks each valid item in turn (batched), predicts it with the recommender
+        (`self.forward`), and averages the log-probabilities of the true items.
+        Never accesses any ground-truth test target.
+
+        :param seqs: Tensor of shape (batch_size, seq_len), padded with 0.
+        :param chunk_size: Max masked instances per forward pass.
+        :return: Tensor of shape (batch_size,) with mean log-prob per sequence.
+        """
+        batch_size = seqs.size(0)
+        mask_id = self.item_num - 1
+        eos_id = self.item_num - 2
+        valid_b, valid_t = torch.where((seqs != 0) & (seqs != mask_id) & (seqs != eos_id))
+
+        if valid_b.numel() == 0:
+            return torch.zeros(batch_size, device=seqs.device, dtype=torch.float)
+
+        total_n = valid_b.numel()
+        log_probs_all = torch.empty(total_n, device=seqs.device, dtype=torch.float)
+
+        for start in range(0, total_n, chunk_size):
+            end = min(start + chunk_size, total_n)
+            b_idx = valid_b[start:end]
+            t_idx = valid_t[start:end]
+            masked_batch = seqs[b_idx].clone()
+            row_idx = torch.arange(end - start, device=seqs.device)
+            targets = masked_batch[row_idx, t_idx]
+            masked_batch[row_idx, t_idx] = mask_id
+
+            logits = self.forward(masked_batch)  # (chunk, seq_len, item_num)
+            pos_logits = logits[row_idx, t_idx, :]  # (chunk, item_num)
+            pos_log_probs = torch.log_softmax(pos_logits, dim=-1)
+            log_probs_all[start:end] = pos_log_probs[row_idx, targets]
+
+        pll_sum = torch.zeros(batch_size, device=seqs.device, dtype=torch.float)
+        counts = torch.zeros(batch_size, device=seqs.device, dtype=torch.float)
+        pll_sum.index_add_(0, valid_b, log_probs_all)
+        counts.index_add_(0, valid_b, torch.ones_like(log_probs_all))
+        return pll_sum / counts.clamp(min=1.0)

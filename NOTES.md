@@ -1,0 +1,12 @@
+# Implementation Notes & Assumptions
+
+## Repo Differences from Initial Plan
+1. **Last-item deletion at inference**: Original `model.seqs_correction` in `model.py` did not explicitly block deleting the last non-padding item at inference (though `raw_data_rand_modify` in `dataLoader.py` forbade it during training). To preserve original `rounds=1` bit-for-bit behavior, `model.seqs_correction` was left untouched and the no-delete-last-item + max-length-60 + max-5-inserts constraints are enforced inside `rollback._apply_edits_with_constraints` when the multi-round/new-flags pipeline is active.
+2. **Checkpoint directory layout**: Pre-trained checkpoints are stored directly as `./checkpoint/Beauty/steam-253.pth`, `./checkpoint/Sports/steam-174.pth`, and `./checkpoint/Yelp/steam-289.pth` (not under a `model/` subdirectory), whereas `main.py` and `evaluate_on_mod.py` load from `<save_path>/model/steam-<epoch>.pth`. When evaluating the provided checkpoints, either copy/symlink them into `<save_path>/model/` or pass `-o` accordingly.
+3. **Evaluation protocol separation**: Original `evaluate_function` in `script.py` uses 99 sampled negatives (`valid_neg.dat` / `test_neg.dat`). `evaluate_full_ranking` was added as a separate function and logged under distinct keys (`full_ranking_ori`, `full_ranking_mod`) so sampled-negative and full-ranking numbers are never mixed.
+4. **Hardware / Environment**: The current local Python environment (`Python 3.14.6`, no NVIDIA GPU, no `torch` installed) does not run model inference. All pure-Python unit tests run locally, and PyTorch-dependent tests in `tests/test_multiround.py` are guarded with `@unittest.skipUnless(HAS_TORCH, ...)` so they run automatically once PyTorch is installed.
+
+## Assumptions
+- **Popularity buckets (`pop_aware` and `log_buckets`)**: Items are partitioned into 5 equal-frequency-mass buckets (`0` = hottest .. `4` = coldest) using `train.dat` only. Unseen items default to the coldest bucket (`4`). Delete confidence thresholds are set to `{0: 0.50, 1: 0.50, 2: 0.55, 3: 0.65, 4: 0.80}`.
+- **Co-occurrence graph (`graph_check`)**: Symmetric PMI is computed within a sliding window of `5` over `train.dat` sequences only. Default thresholds: `graph_insert_thresh = 0.0`, `graph_delete_thresh = 1.0`.
+- **Training (Phase B)**: Training loop in `main.py` was kept on Phase A (unchanged) so existing checkpoints can be evaluated first without altering training dynamics.
