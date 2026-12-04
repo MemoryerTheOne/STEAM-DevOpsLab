@@ -48,6 +48,7 @@ if __name__ == '__main__':
     parser.add_argument('--full_ranking', action='store_true', default=False, help='also compute full-ranking metrics separately')
     parser.add_argument('--log_buckets', action='store_true', default=False, help='also log metrics per 5 train popularity buckets')
     parser.add_argument('--seed', type=int, default=0, help='random seed')
+    parser.add_argument('--lite', action='store_true', default=False, help='reduce model/batch/data size for laptop CPU (e.g. Core i7 7th gen)')
     args = parser.parse_args()
     train_file = args.tf
     valid_file = args.vf
@@ -71,6 +72,19 @@ if __name__ == '__main__':
     max_insert_num = args.mi
     mask_prob = args.mb
     plist = args.p
+    num_workers = 4
+    lite_max_users = None
+
+    if args.lite:
+        batch_size = min(batch_size, 32)
+        hidden_unit = min(hidden_unit, 32)
+        max_seqs_len = min(max_seqs_len, 20)
+        modified_max_seqs_len = min(modified_max_seqs_len, 25)
+        max_insert_num = min(max_insert_num, 3)
+        log_step = min(log_step, 10)
+        num_workers = 0
+        lite_max_users = 2000
+        print(f'[lite mode] batch_size={batch_size}, hidden_unit={hidden_unit}, max_len={max_seqs_len}/{modified_max_seqs_len}, max_insert={max_insert_num}, max_users={lite_max_users}')
 
     init_seeds(args.seed)
 
@@ -94,7 +108,9 @@ if __name__ == '__main__':
         else:
             fw = open(save_path + 'train_result.txt', 'w')
         dataset = TrainDataset(train_file, item_num, max_seqs_len, modified_max_seqs_len, max_insert_num, mask_prob, plist)
-        dataloader = Data.DataLoader(dataset, batch_size=batch_size, shuffle=True, num_workers=4)
+        if lite_max_users is not None:
+            dataset.raw_data = dataset.raw_data[:lite_max_users]
+        dataloader = Data.DataLoader(dataset, batch_size=batch_size, shuffle=True, num_workers=num_workers)
         model = model(dropout_rate, hidden_unit, item_num, head_num, layer_num, max_insert_num)
 
         last_epoch = 0
@@ -208,7 +224,10 @@ if __name__ == '__main__':
             fw = open(save_path + 'valid_result.txt', 'w')
             fw2 = open(save_path + 'valid_result_modified.txt', 'w')
         dataset = ValidDataset(valid_file, valid_neg_file, item_num, modified_max_seqs_len)
-        dataloader = Data.DataLoader(dataset, batch_size=batch_size, shuffle=False, num_workers=4)
+        if lite_max_users is not None:
+            dataset.valid_data = [s[-modified_max_seqs_len:] for s in dataset.valid_data[:lite_max_users]]
+            dataset.valid_neg_data = dataset.valid_neg_data[:lite_max_users]
+        dataloader = Data.DataLoader(dataset, batch_size=batch_size, shuffle=False, num_workers=num_workers)
         model = model(dropout_rate, hidden_unit, item_num, head_num, layer_num, max_insert_num)
         if torch.cuda.is_available():
             model.cuda()
@@ -321,7 +340,10 @@ if __name__ == '__main__':
             fw2 = open(save_path + 'test_result_modified.txt', 'w')
             fw3 = open(save_path + 'similarity.txt', 'w')
         dataset = TestDataset(test_file, test_neg_file, item_num, modified_max_seqs_len)
-        dataloader = Data.DataLoader(dataset, batch_size=batch_size, shuffle=False, num_workers=4)
+        if lite_max_users is not None:
+            dataset.test_data = [s[-modified_max_seqs_len:] for s in dataset.test_data[:lite_max_users]]
+            dataset.test_neg_data = dataset.test_neg_data[:lite_max_users]
+        dataloader = Data.DataLoader(dataset, batch_size=batch_size, shuffle=False, num_workers=num_workers)
         model = model(dropout_rate, hidden_unit, item_num, head_num, layer_num, max_insert_num)
         if torch.cuda.is_available():
             model.cuda()
