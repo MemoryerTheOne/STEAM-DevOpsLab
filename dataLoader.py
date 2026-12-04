@@ -100,7 +100,7 @@ def raw_data_rand_modify(raw_data, item_num, modified_max_seqs_len, max_insert_n
 
         elif decision > plist[1] and len(available_item_pool) != 0 and current_seqs_len < modified_max_seqs_len:  # insert
 
-            insert_item = random.sample(available_item_pool, 1)
+            insert_item = random.sample(tuple(available_item_pool), 1)
 
             random_modified_data.append(insert_item[0])
 
