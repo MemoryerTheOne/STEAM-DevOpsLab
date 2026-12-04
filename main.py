@@ -224,7 +224,13 @@ if __name__ == '__main__':
             step = 0
             total_result = []
             total_result_modified = []
-            model.load_state_dict(torch.load(save_path + 'model/steam-' + str(epoch) + '.pth'))
+            ckpt_path = os.path.join(save_path, 'model', f'steam-{epoch}.pth')
+            if not os.path.exists(ckpt_path):
+                alt_ckpt = os.path.join(save_path, f'steam-{epoch}.pth')
+                if os.path.exists(alt_ckpt):
+                    ckpt_path = alt_ckpt
+            map_loc = None if torch.cuda.is_available() else torch.device('cpu')
+            model.load_state_dict(torch.load(ckpt_path, map_location=map_loc))
             with torch.no_grad():
                 for batch in dataloader:
                     step += 1
@@ -337,7 +343,13 @@ if __name__ == '__main__':
             total_result_full_modified = []
             all_targets = []
             round_stats_agg = {}
-            model.load_state_dict(torch.load(save_path + 'model/steam-' + str(epoch) + '.pth'))
+            ckpt_path = os.path.join(save_path, 'model', f'steam-{epoch}.pth')
+            if not os.path.exists(ckpt_path):
+                alt_ckpt = os.path.join(save_path, f'steam-{epoch}.pth')
+                if os.path.exists(alt_ckpt):
+                    ckpt_path = alt_ckpt
+            map_loc = None if torch.cuda.is_available() else torch.device('cpu')
+            model.load_state_dict(torch.load(ckpt_path, map_location=map_loc))
             with torch.no_grad():
                 for batch in dataloader:
                     step += 1

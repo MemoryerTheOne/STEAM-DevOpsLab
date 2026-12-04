@@ -68,7 +68,13 @@ if __name__ == '__main__':
     dataset = TestDataset(test_file, test_neg_file, item_num, modified_max_seqs_len)
     dataloader = Data.DataLoader(dataset, batch_size=batch_size, shuffle=False, num_workers=4)
     model = model(dropout_rate, hidden_unit, item_num, head_num, layer_num, max_insert_num)
-    model.load_state_dict(torch.load(save_path + 'model/steam-' + str(epoch) + '.pth'))
+    ckpt_path = os.path.join(save_path, 'model', f'steam-{epoch}.pth')
+    if not os.path.exists(ckpt_path):
+        alt_ckpt = os.path.join(save_path, f'steam-{epoch}.pth')
+        if os.path.exists(alt_ckpt):
+            ckpt_path = alt_ckpt
+    map_loc = None if torch.cuda.is_available() else torch.device('cpu')
+    model.load_state_dict(torch.load(ckpt_path, map_location=map_loc))
     if torch.cuda.is_available():
         model.cuda()
     model.eval()
