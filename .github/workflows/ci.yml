@@ -19,8 +19,20 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Check Python syntax
-        run: python -m compileall .
+      - name: Check Python syntax & run unit tests
+        run: |
+          python -m compileall .
+          python -m unittest discover -s tests -v
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+
+      - name: Lint PHP files
+        run: |
+          php -l php/index.php
+          php -l php/api.php
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -31,7 +43,7 @@ jobs:
 
       - name: Install npm dependencies
         working-directory: frontend
-        run: npm install
+        run: npm ci
 
       - name: Build frontend project
         working-directory: frontend
@@ -42,3 +54,8 @@ jobs:
         run: |
           test -d dist/steam-dashboard
           ls -la dist/steam-dashboard
+
+      - name: Build Docker image & run container tests
+        run: |
+          docker build -t steam-cpu:ci .
+          docker run --rm steam-cpu:ci python -m unittest discover -s tests -v
