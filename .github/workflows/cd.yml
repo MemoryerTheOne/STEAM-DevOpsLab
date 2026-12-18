@@ -107,7 +107,13 @@ jobs:
           IMAGE_TAG=$(echo "ghcr.io/${{ github.repository }}:latest" | tr '[:upper:]' '[:lower:]')
           docker rm -f steam-studio || true
           docker run -d --name steam-studio --restart unless-stopped -p 8080:8080 -p 8081:8081 "$IMAGE_TAG"
-          sleep 5
+          for i in $(seq 1 15); do
+            if curl -fsS http://localhost:8080/api/results >/dev/null && curl -fsS "http://localhost:8081/api.php?action=health" >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
           curl -fsS http://localhost:8080/api/results | head -c 200
           curl -fsS "http://localhost:8081/api.php?action=health"
+          curl -fsS "http://localhost:8081/api.php?action=summary"
           docker rm -f steam-studio

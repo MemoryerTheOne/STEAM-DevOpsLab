@@ -4,9 +4,9 @@ declare(strict_types=1);
 $csvPath = getenv('STEAM_CSV_PATH') ?: __DIR__ . '/../experiments_results.csv';
 $rows = [];
 if (file_exists($csvPath) && ($handle = fopen($csvPath, 'r')) !== false) {
-    $headers = fgetcsv($handle);
+    $headers = fgetcsv($handle, 0, ',', '"', '\\');
     if ($headers !== false) {
-        while (($data = fgetcsv($handle)) !== false) {
+        while (($data = fgetcsv($handle, 0, ',', '"', '\\')) !== false) {
             if (count($data) === count($headers)) {
                 $rows[] = array_combine($headers, $data);
             }
@@ -30,6 +30,8 @@ $filtered = array_values(array_filter($rows, static function (array $r) use ($da
 
 $datasets = array_values(array_unique(array_column($rows, 'dataset')));
 $suites = array_values(array_unique(array_column($rows, 'suite')));
+$hostName = explode(':', $_SERVER['HTTP_HOST'] ?? 'localhost')[0];
+$studioUrl = 'http://' . $hostName . ':8080';
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -51,6 +53,7 @@ $suites = array_values(array_unique(array_column($rows, 'suite')));
     th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #334155; }
     th { color: #94a3b8; font-weight: 600; }
     a { color: #38bdf8; text-decoration: none; }
+    pre { background: #0f172a; padding: 12px; border-radius: 8px; overflow-x: auto; font-size: 12px; color: #cbd5e1; }
   </style>
 </head>
 <body>
@@ -58,13 +61,40 @@ $suites = array_values(array_unique(array_column($rows, 'suite')));
     <header>
       <div>
         <h1>STEAM PHP Experiment &amp; Report Portal</h1>
-        <div style="color:#94a3b8;font-size:13px;">Server-side PHP <?= htmlspecialchars(PHP_VERSION) ?> viewer for Core i7 <code>--lite</code> &amp; GPU results</div>
+        <div style="color:#94a3b8;font-size:13px;">Server-side PHP <?= htmlspecialchars(PHP_VERSION) ?> viewer &amp; proxy for Core i7 <code>--lite</code> backend</div>
       </div>
       <div class="pill">
-        <a href="http://localhost:8080" target="_blank">Open Angular Studio (:8080)</a> &middot;
-        <a href="api.php?action=csv" target="_blank">JSON Export</a>
+        <a href="<?= htmlspecialchars($studioUrl) ?>" target="_blank">Open Angular Studio (:8080)</a> &middot;
+        <a href="api.php?action=summary" target="_blank">Summary JSON</a> &middot;
+        <a href="api.php?action=csv" target="_blank">CSV JSON</a>
       </div>
     </header>
+
+    <div class="card">
+      <h3 style="margin-top:0;">Live Core i7 <code>--lite</code> Inference (via PHP Proxy)</h3>
+      <div class="filters">
+        <label>Dataset:
+          <select id="runDataset">
+            <option value="Beauty">Beauty</option>
+            <option value="Sports">Sports</option>
+            <option value="Yelp">Yelp</option>
+          </select>
+        </label>
+        <label>Rounds:
+          <select id="runRounds">
+            <option value="1">1</option>
+            <option value="2">2</option>
+            <option value="3" selected>3</option>
+            <option value="5">5</option>
+          </select>
+        </label>
+        <label><input type="checkbox" id="runRollback" checked /> Rollback</label>
+        <label><input type="checkbox" id="runPopAware" checked /> Pop-Aware</label>
+        <label><input type="checkbox" id="runGraphCheck" checked /> Graph</label>
+        <button type="button" onclick="runViaPhp()">Run via PHP Proxy</button>
+      </div>
+      <pre id="runOutput" style="display:none; margin-top:12px;"></pre>
+    </div>
 
     <div class="card">
       <form method="get" class="filters">
@@ -128,5 +158,31 @@ $suites = array_values(array_unique(array_column($rows, 'suite')));
       </table>
     </div>
   </div>
+  <script>
+    async function runViaPhp() {
+      const out = document.getElementById('runOutput');
+      out.style.display = 'block';
+      out.textContent = 'Running Core i7 --lite inference...';
+      const resp = await fetch('api.php?action=run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          dataset: document.getElementById('runDataset').value,
+          rounds: Number(document.getElementById('runRounds').value),
+          rollback: document.getElementById('runRollback').checked,
+          pop_aware: document.getElementById('runPopAware').checked,
+          graph_check: document.getElementById('runGraphCheck').checked,
+        }),
+      });
+      const data = await resp.json();
+      out.textContent = JSON.stringify({
+        mode: data.mode,
+        dataset: data.dataset,
+        runtime_ms: data.runtime_ms,
+        round_stats: data.round_stats,
+        top_5_recommendations: data.recommendations,
+      }, null, 2);
+    }
+  </script>
 </body>
 </html>
