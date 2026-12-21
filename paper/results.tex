@@ -1,8 +1,89 @@
-One pass & 0.2200 & 0.0885 & 0.0994 & 0.2250 \\
-Unchecked & 0.2200 & 0.0910 & 0.1019 & 0.2250 \\
-Sequence & 0.2200 & 0.0910 & 0.1019 & 0.2250 \\
-Edit & 0.2200 & 0.0885 & 0.0994 & 0.2250 \\
-Popularity & 0.2200 & 0.0885 & 0.0994 & 0.2250 \\
-Graph & 0.2200 & 0.0885 & 0.0994 & 0.2250 \\
-Combined & 0.2200 & 0.0885 & 0.0994 & 0.2250 \\
+\begin{table*}[t]
+\centering\footnotesize
+\caption{Beauty ablations on 200 paired histories. The three evaluation seeds agree at full recorded precision. All iterative policies use a budget of three rounds.}
+\label{tab:main}
+\begin{tabular}{@{}lrrrrrrrr@{}}
+\toprule
+& \multicolumn{4}{c}{Original} & \multicolumn{4}{c}{Corrupted} \\\cmidrule(lr){2-5}\cmidrule(l){6-9} Policy & HR@5 & HR@10 & MRR@5 & MRR@10 & HR@5 & HR@10 & MRR@5 & MRR@10 \\
+\midrule
+Single-pass STEAM & 0.1400 & 0.2200 & 0.0885 & 0.0994 & 0.1400 & 0.2250 & 0.0885 & 0.0999 \\
+Unchecked iteration & 0.1400 & 0.2200 & 0.0910 & 0.1019 & 0.1400 & 0.2250 & 0.0910 & 0.1024 \\
+Sequence rollback & 0.1400 & 0.2200 & 0.0910 & 0.1019 & 0.1400 & 0.2250 & 0.0885 & 0.0999 \\
+Edit rollback & 0.1400 & 0.2200 & 0.0885 & 0.0994 & 0.1400 & 0.2250 & 0.0885 & 0.0999 \\
+Sequence + popularity & 0.1400 & 0.2200 & 0.0885 & 0.0994 & 0.1400 & 0.2250 & 0.0885 & 0.0999 \\
+Sequence + graph & 0.1400 & 0.2200 & 0.0885 & 0.0994 & 0.1400 & 0.2250 & 0.0885 & 0.0999 \\
+Edit + both checks & 0.1400 & 0.2200 & 0.0885 & 0.0994 & 0.1400 & 0.2250 & 0.0885 & 0.0999 \\
 \bottomrule
+\end{tabular}
+\end{table*}
+\begin{table}[t]
+\centering\footnotesize
+\caption{Sequence rollback at zero margin, seed zero. Changed counts histories. The final three columns count operations.}
+\label{tab:trace}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Split & Round & Changed & Proposed & Kept & Rejected \\
+\midrule
+Original & 1 & 11 & 13 & 13 & 0 \\
+Original & 2 & 3 & 3 & 3 & 0 \\
+Original & 3 & 0 & 0 & 0 & 0 \\
+Corrupted & 1 & 14 & 21 & 19 & 2 \\
+Corrupted & 2 & 6 & 8 & 6 & 2 \\
+Corrupted & 3 & 1 & 3 & 1 & 2 \\
+\bottomrule
+\end{tabular}
+\end{table}
+\begin{table}[t]
+\centering\footnotesize
+\caption{Original histories, seed zero. Margin sweep at three rounds and budget sweep at zero margin. Time is per recorded evaluation in seconds.}
+\label{tab:sweep}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Setting & HR@5 & HR@10 & MRR@5 & MRR@10 & Time \\
+\midrule
+$\delta=-0.1$ & 0.1400 & 0.2200 & 0.0910 & 0.1019 & 4.15 \\
+$\delta=0.0$ & 0.1400 & 0.2200 & 0.0910 & 0.1019 & 3.98 \\
+$\delta=0.05$ & 0.1400 & 0.2200 & 0.0885 & 0.0994 & 6.49 \\
+$\delta=0.1$ & 0.1400 & 0.2200 & 0.0885 & 0.0994 & 2.24 \\
+$R=1$ & 0.1400 & 0.2200 & 0.0885 & 0.0994 & 1.05 \\
+$R=2$ & 0.1400 & 0.2200 & 0.0910 & 0.1019 & 1.96 \\
+$R=3$ & 0.1400 & 0.2200 & 0.0910 & 0.1019 & 2.37 \\
+$R=5$ & 0.1400 & 0.2200 & 0.0910 & 0.1019 & 2.40 \\
+\bottomrule
+\end{tabular}
+\end{table}
+\begin{table}[t]
+\centering\footnotesize
+\caption{Ten most sensitive input positions among twelve tested on the same 56 histories. Lag one denotes the most recent item.}
+\label{tab:features}
+\begin{tabular}{@{}rrr@{}}
+\toprule
+Rank & Lag from end & Mean absolute change (nats) \\
+\midrule
+1 & 11 & 0.0227796 \\
+2 & 5 & 0.0227440 \\
+3 & 2 & 0.0227032 \\
+4 & 10 & 0.0226569 \\
+5 & 3 & 0.0226231 \\
+6 & 12 & 0.0225571 \\
+7 & 4 & 0.0224337 \\
+8 & 8 & 0.0223569 \\
+9 & 9 & 0.0223316 \\
+10 & 6 & 0.0223094 \\
+\bottomrule
+\end{tabular}
+\end{table}
+\begin{table}[t]
+\centering\footnotesize
+\caption{Original HR@10 by target popularity at seed zero. The baseline, popularity, graph and combined policies agree in every bucket.}
+\label{tab:buckets}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Bucket & 0 (hot) & 1 & 2 & 3 & 4 (cold) \\
+\midrule
+Histories & 20 & 30 & 25 & 43 & 82 \\
+Hits & 9 & 18 & 7 & 8 & 2 \\
+HR@10 & 0.4500 & 0.6000 & 0.2800 & 0.1860 & 0.0244 \\
+\bottomrule
+\end{tabular}
+\end{table}

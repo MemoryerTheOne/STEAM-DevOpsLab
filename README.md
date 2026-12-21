@@ -45,7 +45,20 @@ python run_experiments.py --lite --out_csv repeat.csv --out_md repeat.md
 
 The default lite run uses the first 200 Beauty histories, epoch 1 and three evaluation seeds. Compare ranking metrics against [experiments_results.csv](experiments_results.csv). Runtime varies. The three seeds share one checkpoint. Sports and Yelp have data and full-size weights in Git but no corresponding pilot results. See [the diagnostic report](EMPIRICAL_REPORT.md).
 
-The [journal draft](paper/main.pdf) uses IEEEtran. Regenerate its table with `python paper/table.py`, then run `pdflatex main.tex` twice inside paper/. Import the two TeX files into Overleaf with main.tex as the root. Confirm authorship, affiliation and journal requirements before submission.
+The [IEEE journal draft](paper/main.pdf) reports 200 paired Beauty histories. Its supplementary analysis uses the supplied checkpoint, with no retraining. From the repository root, regenerate the audit and tables with the following commands.
+
+~~~sh
+python paper/audit.py
+python paper/table.py
+cd paper
+pdflatex -halt-on-error main.tex
+pdflatex -halt-on-error main.tex
+python -m zipfile -c Overleaf.zip main.tex results.tex
+~~~
+
+The [paired ranks](paper/paired.csv) use one-based test-file row numbers. The raw column bypasses correction, baseline uses the legacy routine, one uses the constrained single pass and the last two columns compare unchecked iteration with sequence rollback. The [round counts](paper/traces.csv) record operation occurrences. The [position analysis](paper/positions.csv) removes each of twelve interactions from the same 56 corrected histories. Sensitivity values can vary slightly with numerical libraries. The table generator validates seed coverage and checks sampled metrics against paired ranks before writing Tables III through VII.
+
+Upload [Overleaf.zip](paper/Overleaf.zip) with main.tex as the root and pdfLaTeX as the compiler. It includes the diagram and references in the source. The cloud example is a local simulation.
 
 ## Monitoring and CI
 

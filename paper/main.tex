@@ -1,99 +1,295 @@
 \documentclass[journal]{IEEEtran}
-\usepackage{amsmath,booktabs,url}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,booktabs,url,cite,xcolor}
+\definecolor{ink}{RGB}{18,56,84}
+\definecolor{pale}{RGB}{230,242,249}
+\definecolor{mint}{RGB}{222,244,237}
+\newcommand{\stage}[4]{\put(#1,#2){\raisebox{\depth}{\colorbox{#3}{\parbox[c][33pt][c]{102pt}{\centering #4}}}}}
 \title{Iterative Self-Correction with Label-Free Rollback for Sequential Recommendation}
 \author{Muhammad Ehtisaam Ullah Khan\thanks{Correspondence: 232065@students.au.edu.pk.}}
 \begin{document}
 \maketitle
 \begin{abstract}
-A recommender can revise a user's history before predicting the next interaction. Additional passes may recover missing items or amplify earlier mistakes. We study a rule that scores proposed histories by masking observed items in turn. On 200 Beauty histories, three rounds with sequence-level rollback raise sampled mean reciprocal rank at ten from 0.0994 to 0.1019. Unchecked iteration reaches the same score. All seven configurations retrieve 44 held-out items in the top ten. The pilot identifies a small change in ranking under iteration and leaves the incremental benefit of verification unresolved. We provide a reproducible evaluation and a deployment pipeline that separates aggregate results from interactive predictions.
+Repeatedly editing a shopping history can remove evidence of a genuine preference or introduce items the user never considered. The central problem is deciding whether to accept a revision before the next interaction becomes available. We evaluate an inference procedure that compares the mean masked pseudo-log-likelihood of a proposed history with that of its predecessor. Previous approaches learn to suppress unreliable interactions or edit a history in one pass. To isolate the effect of verification, we compare single-pass STEAM, unchecked iteration, sequence and edit rollback, and two training-derived filters using the same lightweight checkpoint. We evaluate 200 Amazon Beauty histories with 99 fixed negatives per target and repeat the comparisons on synthetically corrupted histories. On the original split, both unchecked iteration and sequence rollback increase mean reciprocal rank at ten from 0.0994 to 0.1019. Hit rate at ten remains 0.2200. Paired ranks show that one target moving from second to first accounts for the entire increase. Sequence rollback rejects none of the 16 proposed operations on the original histories. On corrupted histories it rejects six operation occurrences and matches the single-pass score of 0.0999, while unchecked iteration reaches 0.1024. These observations support retaining an unchecked control and measuring individual rank changes before attributing gains to verification. A reproducible containerized pipeline connects the evaluation records to an interactive inference service.
 \end{abstract}
 \begin{IEEEkeywords}
-Sequential recommendation, pseudo-log-likelihood, reproducibility.
+Sequential recommendation, denoising, pseudo-log-likelihood, robustness, reproducibility.
 \end{IEEEkeywords}
+
 \section{Introduction}
-\IEEEPARstart{A}{ccidental} clicks can obscure a user's intent, while missing exposures can leave gaps in an otherwise coherent history. STEAM learns to keep, delete, or insert items before predicting the next interaction \cite{steam}. One correction pass makes every decision in the context of the observed history. A second pass can use the revised context. It can also amplify an early error by removing another genuine preference.
+\IEEEPARstart{A}{ shopper} who regularly buys fragrance-free skin care may order a scented gift for a friend. A recommender that treats every purchase as evidence of personal preference could give that order too much weight. Removing it creates another risk. The purchaser may have discovered a new preference, and the exceptional order may be the earliest evidence of a lasting change. The two accounts of the purchase are compatible with the same observed sequence. A system that revises its input must decide what to preserve before it knows which explanation fits the next purchase.
 
-We ask two questions. Does repeated correction improve the rank of held-out items? Given the same round budget, does verifying a proposal improve on accepting it directly? A comparison with one pass alone confounds additional editing opportunities with the acceptance rule. We therefore include unchecked iteration as a separate control and keep the trained weights fixed.
+Sequential recommendation uses the order of past interactions to estimate which item a user will choose next. Surveys describe substantial variation in the time scales, kinds of feedback and evaluation protocols used for this task \cite{wangsurvey,fang}. Even when the inputs contain only item identifiers, order matters. Two people may have purchased exactly the same products but be at different points in a routine. A model that compresses these purchases into a fixed set discards information about that difference. A model that relies heavily on the most recent interaction can become sensitive to a single exceptional event.
 
-\section{Method}
-\subsection{Proposing edits}
-Let $x=(x_1,\ldots,x_n)$ denote a history and $y$ the held-out interaction. At each round the corrector predicts an operation at every valid position. Insertions precede the corresponding item and stop at the end symbol or the insertion limit. The constrained path prevents deletion of the last observed item and bounds sequence length. The accepted history becomes the input to the next round. Iteration ends when the batch no longer changes or reaches the round budget $R$.
+Denoising methods address part of this problem by changing how a model learns from unreliable observations \cite{adt,sgdl}. Another option is to revise the sequence itself. STEAM learns an item-level corrector alongside a next-item recommender \cite{steam}. Its operations allow the system to keep an observation, delete it or insert items before it. This design makes the proposed change inspectable. For example, one can distinguish a prediction made after deleting a purchase from one made after inserting an inferred intermediate event. That distinction matters when a recommendation must be explained or reproduced.
 
-\subsection{Label-free acceptance}
-For each valid position $i$, let $x^{(i)}$ replace that item with a mask. The recommender scores a history by its mean pseudo-log-likelihood
+\begin{figure*}[t]
+\centering
+\setlength{\unitlength}{1pt}\setlength{\fboxsep}{3pt}
+\small\sffamily\color{ink}
+\begin{picture}(486,131)
+\stage{0}{90}{pale}{\textbf{Beauty sequences}\\Chronological splits}
+\stage{126}{90}{pale}{\textbf{Observed prefix}\\Original or corrupted}
+\stage{252}{90}{pale}{\textbf{STEAM corrector}\\Keep, delete, insert}
+\stage{378}{90}{pale}{\textbf{Acceptance rule}\\Score or bypass}
+\put(108,109){\vector(1,0){18}}\put(234,109){\vector(1,0){18}}\put(360,109){\vector(1,0){18}}
+\put(432,90){\line(0,-1){14}}\put(432,76){\line(-1,0){126}}\put(306,76){\vector(0,1){14}}
+\put(255,59){\makebox(226,14){Repeat if changed and budget remains}}
+\put(475,90){\vector(0,-1){47}}
+\stage{378}{4}{mint}{\textbf{Predict next item}\\Frozen checkpoint}
+\stage{252}{4}{mint}{\textbf{Evaluate ranks}\\HR, MRR, paired audit}
+\stage{126}{4}{mint}{\textbf{Research record}\\CSV, tables, paper}
+\stage{0}{4}{mint}{\textbf{Reproduce and serve}\\CI, Compose, Ansible}
+\put(378,23){\vector(-1,0){18}}\put(252,23){\vector(-1,0){18}}\put(126,23){\vector(-1,0){18}}
+\put(54,90){\line(0,-1){35}}\put(54,55){\line(1,0){252}}\put(306,55){\vector(0,-1){12}}
+\put(58,57){\makebox(192,15){Held-out target and 99 fixed negatives}}
+\end{picture}
+\caption{Research workflow. Training histories supply optional frequency and graph checks. The upper loop operates on the prefix. The target joins the scoring path only for offline evaluation. The web service uses the same frozen weights and displays recorded aggregate results.}
+\label{fig:framework}
+\end{figure*}
+
+An explicit edit also creates a new input. After the first pass, two items that were previously separated may become adjacent, or a newly inserted item may change how a later observation is interpreted. A second pass therefore has information that the first pass lacked. Yet that information can come entirely from the model's own decisions. An incorrect insertion can make a genuine interaction appear inconsistent, leading the next pass to remove it. The motivation for rollback is to let the corrector reconsider the sequence while retaining a way to decline an unconvincing revision.
+
+The research gap addressed here concerns attribution. Suppose a multi-pass system with a verifier outperforms a one-pass baseline. The difference could arise because the corrector had additional opportunities to revise the history, because the verifier prevented a harmful edit, or because the two implementations impose different constraints. A comparison of those endpoints alone cannot distinguish the explanations. Even equal scores can hide different behavior. A rule might accept every proposal, reject every proposal, or change ranks only beyond the reporting cutoff. Each outcome calls for a different interpretation of the verifier.
+
+We study this distinction by keeping a trained checkpoint fixed and varying the inference procedure. The verifier masks one observed item at a time and measures how well the recommender reconstructs it from the remaining history. An edit passes the sequence test when the average reconstruction score improves by more than a specified margin. The same principle can be applied to individual edits. This approach needs no label for the next purchase when deciding whether to retain a change. It does rely on a learned model of what constitutes a plausible history. A history that is easier to reconstruct can still be less informative about the future.
+
+Three questions guide the study. How much does an additional correction pass change the ranking when verification is disabled? When the number of passes is held fixed, which proposals does the verifier reject, and what happens to the ranks of the corresponding targets? Finally, do stricter checks based on training frequency and local item associations protect rare preferences without preventing useful changes? We examine both the supplied histories and a paired version with synthetic insertions and deletions. The pairing preserves the prediction target and the candidate set while changing the context presented to the model.
+
+Our first contribution is a controlled comparison that separates the round budget, the granularity of verification and the use of additional constraints. We retain the original one-pass implementation and add a diagnostic that runs the iterative code for exactly one pass. Our second contribution is an audit linking aggregate ranking metrics to changes in individual ranks and to the number of operations proposed, accepted and reversed. This audit identifies the exact contribution of a single history to the observed improvement. We also examine the sensitivity of the final predictor to the removal of recent interactions, using the same eligible histories for every position.
+
+Our third contribution is a reproducible path from the experiment to a working demonstration. The report generator checks the recorded comparisons, a web application exposes the frozen model, and automated tests exercise the interface through which a user requests a correction. This separation is important in a pilot study. Repeating an interactive prediction cannot establish an improvement across users, and reproducing an aggregate score cannot establish that the online request follows the intended path. Figure~\ref{fig:framework} shows where those two forms of evidence arise and where the held-out target first enters the evaluation.
+
+
+
+\section{Related Work}
+\subsection{Representing short and long histories}
+Early personalized ranking methods clarify the difference between choosing a scoring objective and deciding which observations to trust. Bayesian personalized ranking learns from comparisons between observed and unobserved items \cite{bpr}. Neural collaborative filtering learns a flexible interaction function from user and item representations \cite{ncf}. These models offer ways to score implicit feedback, but an observed purchase can have different meanings at different points in a sequence. For the present problem, the issue arises even before candidate scoring. The history from which a preference is inferred may itself be incomplete or misleading.
+
+Factorizing personalized Markov chains combines general user preference with transitions between baskets \cite{fpmc}. Fossil integrates similarity information with higher-order Markov chains to address sparsity \cite{fossil}. These approaches illustrate why removing an item can have more than one effect. It changes the evidence for long-term affinity and creates a transition that was absent from the recorded sequence. A plausible transition after removal is consequently insufficient evidence that the original event was erroneous. Our graph check uses local associations to restrict particular operations while leaving the neural predictor responsible for ranking.
+
+Recurrent and convolutional approaches represent context differently. GRU4Rec updates a hidden state as session events arrive \cite{gru}. Caser arranges item embeddings into a sequence representation on which convolutional filters can detect patterns across positions \cite{caser}. Session-based graph neural networks represent transitions as edges and propagate information between connected items \cite{srgnn}. These designs make different assumptions about the useful neighborhood of an event. In all three, the effect of an observation can extend beyond the location at which it was recorded. This motivates evaluating the complete revised history alongside tests of isolated edits.
+
+\subsection{Attention, reconstruction and repeated computation}
+The Transformer makes relationships between distant positions directly accessible through attention \cite{attention}. SASRec adapts self-attention to the prediction of later interactions from earlier ones \cite{sasrec}. Its context restriction is appropriate when the task is to forecast an unseen suffix. Reconstructing an item inside a known prefix poses a different problem. Positions following the masked item are already available when the system revises a history, even though the future target remains unknown. This distinction permits a bidirectional check inside a forecasting pipeline without supplying the answer to the forecast.
+
+BERT learns contextual representations by reconstructing masked tokens \cite{bert}. BERT4Rec applies a related objective to item sequences \cite{bert4rec}. A reconstruction objective supplies a natural question for a verifier to ask of an existing model. How surprising is each observed item given the others? Salazar and colleagues score linguistic sequences by masking positions individually and aggregating their conditional log probabilities \cite{pll}. We transfer that scoring operation to histories of item identifiers. In contrast to using masking exclusively as a training objective, the comparison here takes place after the corrector has proposed a specific revision.
+
+An alternative to repeated editing is to allocate additional computation to the internal representation. ReaRec feeds hidden states back into a sequential recommender and introduces positions for intermediate reasoning \cite{rearec}. That approach can change the final prediction without producing a new list of observed item identifiers. Our work repeats an explicit operation on the history. The list can be compared before and after each step, and the previous version can be restored. This makes the number and location of revisions observable, at the cost of evaluating additional histories when proposals are made.
+
+\subsection{Denoising and self-supervised learning}
+In implicit recommendation, an observation can be authentic yet uninformative for the prediction task. Adaptive denoising training reduces the contribution of potentially misleading implicit feedback through changes to the loss \cite{adt}. Self-guided denoising uses information about model learning to identify reliable examples and guide training \cite{sgdl}. These approaches change how parameters are estimated. Our experiment freezes those parameters. It therefore asks whether a decision taken at inference can improve a particular history using evidence already encoded in the model. It cannot establish whether training with cleaner data would have been more effective.
+
+Work on next-basket prediction also treats noise as a problem of distinguishing reliable evidence from incidental behavior. Qin and colleagues use contrastive learning for denoising next-basket recommendation \cite{basket}. Their unit of prediction is a collection of items. In the Beauty task, a single item occupies the target position, and the order of the prefix is available. A deletion can therefore change the positions of several later events relative to the start of the history. Our position-removal analysis measures this combined consequence rather than treating the contribution of an item as independent of its neighbors.
+
+Self-supervision provides additional signals when explicit relevance judgments are unavailable. S3-Rec defines auxiliary tasks through relationships among items, attributes and subsequences \cite{s3}. Contrastive learning for sequential recommendation encourages representations of augmented histories to agree \cite{cl}. DuoRec addresses degeneration of the representation space using contrastive learning \cite{duo}. These approaches differ in how they construct or identify related views. They share a concern relevant to rollback. An augmentation that preserves the broad meaning of a history can still remove a detail needed to distinguish two high-ranking candidates. A check on the plausibility of the view and a check on the target rank consequently answer different questions.
+
+Frequency-domain methods provide another perspective on unwanted variation. FMLP-Rec applies learned filters to transformed sequence representations \cite{fmlp}. The filtering operation need not identify any particular event as an error. SSDRec instead studies self-augmentation and sequence denoising in a staged learning framework \cite{ssd}. An important design choice across these approaches is whether to intervene in continuous representations or in discrete interactions. We choose the latter because an explicit operation can be counted, rescored and reversed. This choice also exposes a failure mode that is difficult to characterize by accuracy alone. The constraints may prevent the system from proposing any change at all.
+
+STEAM is the most direct antecedent of our study \cite{steam}. It trains an item-wise corrector to handle unwanted and missing interactions and supplies the resulting sequence to a recommender. We reuse this interface to compare three decisions about a proposed change. The first accepts it unconditionally. The second evaluates the revised history as a unit. The third evaluates each edit against the same starting history. Unlike a comparison between separately trained architectures, this design holds embedding geometry and model capacity fixed. Table~\ref{tab:literature} summarizes which distinctions can be studied with these controls.
+
+\begin{table*}[t]
+\centering\footnotesize
+\caption{Comparison of prior approaches and the question addressed by the present study. Rows describe published methods, not additional experimental baselines.}
+\label{tab:literature}
+\begin{tabular}{@{}p{.22\textwidth}p{.33\textwidth}p{.39\textwidth}@{}}
+\toprule
+Study & Intervention or representation & Difference from the present experiment\\
+\midrule
+FPMC and Fossil \cite{fpmc,fossil} & Personalized transitions and item similarity & We use associations to veto edits before neural scoring.\\
+GRU4Rec and Caser \cite{gru,caser} & Recurrent states or convolutional patterns & We alter discrete inputs while holding the encoder fixed.\\
+SR-GNN \cite{srgnn} & Graph propagation within sessions & Our graph is a fixed training statistic used during correction.\\
+SASRec and BERT4Rec \cite{sasrec,bert4rec} & Autoregressive prediction or masked reconstruction & We use reconstruction to compare two versions of a prefix.\\
+ADT and SGDL \cite{adt,sgdl} & Reweight or identify noisy training examples & The acceptance rule operates on a frozen checkpoint.\\
+S3-Rec and DuoRec \cite{s3,duo} & Auxiliary tasks and contrastive representations & We compare a concrete revision with its predecessor.\\
+STEAM \cite{steam} & Learned insertion, retention and deletion & We repeat the corrector and isolate the effect of rollback.\\
+SSDRec \cite{ssd} & Self-augmentation and staged denoising & The verifier scores edits without an additional training stage.\\
+ReaRec \cite{rearec} & Additional computation in hidden states & Our intermediate states are inspectable item sequences.\\
+This study & Controlled editing with optional verification & Paired ranks link individual changes to aggregate scores.\\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\subsection{Evaluation and reproducibility}
+The reliability of a ranking comparison depends on the alternatives presented to the model. Krichene and Rendle show that sampled metrics can lead to conclusions that differ from those obtained on the complete catalog \cite{sampled}. Keeping the negatives fixed makes paired comparisons interpretable within our candidate sets. It does not correct the difference between the sampled and full ranking tasks. Similarly, a per-user chronological split preserves order within a history while leaving open the possibility that later interactions from other users enter training. Ji and colleagues describe the consequences of this global timeline problem \cite{leak}. We restrict graph construction to the supplied training split and state the boundaries of that safeguard.
+
+Popularity is a further source of heterogeneity. Personalized reranking can adjust how frequently popular products appear in the output \cite{pop}. Our frequency gate acts earlier, protecting selected input items from deletion. Preserving an item in a history does not guarantee that a rare target will be retrieved. We therefore report target frequency groups separately from aggregate scores. The distinction also informs our interpretation of input sensitivity. Removal-based explanations measure the response of a model to a specified perturbation \cite{removal}. They cannot determine whether the user regarded an interaction as meaningful.
+
+Finally, empirical comparisons are sensitive to implementation and training choices. Ferrari Dacrema and colleagues document the importance of strong baselines in neural recommendation \cite{progress}. Petrov and Macdonald examine inconsistency in reported comparisons involving BERT4Rec and the role of training duration \cite{replicate}. These findings motivate preserving the lightweight checkpoint and the candidate files with the evaluation. Freezing the checkpoint improves control over one comparison but excludes variation across training runs. Our repeated seeds test the reproducibility of inference, while the paired audit examines the actual unit on which the ranking metric changes.
+
+\section{Methodology}
+\subsection{Prediction task and information boundary}
+For an ordered sequence $(x_1,\ldots,x_n,y)$, the task is to rank the last item $y$ using the prefix $x$. We reserve $y$ for evaluation and supply only the prefix to the corrector. Training frequencies and pair counts are computed once from the training file. Neither the target nor the negative candidates enter a rollback decision. The term \emph{label-free} describes that decision. The checkpoint has learned from interaction data, and the evaluation requires held-out labels.
+
+\subsection{Proposing and constraining edits}
+At round $r$, STEAM predicts a keep, delete or insert operation at each valid position of $x^{(r)}$ \cite{steam}. A keep copies the item. A deletion omits it unless it is the last observed item. An insertion emits up to three predicted identifiers before the current item, stopping at an end marker, padding or a mask. Treating one insertion group as one operation preserves the ordering of the emitted items. All decisions in a pass use the same initial context. The next pass sees the accepted revision.
+
+The iterative procedure bounds the revised history to 25 items. For next-item scoring it retains at most 24 items and appends a prediction mask. Shorter inputs are padded on the right. This allocation reserves a prediction slot without giving the corrector the future item. The legacy baseline uses the original correction routine. We separately test the constrained routine with one pass because differences between those implementations could otherwise be mistaken for gains due to iteration.
+
+\subsection{Scoring and accepting revisions}
+Let $x^{[i]}$ be a copy of the history with position $i$ masked. Following masked pseudo-log-likelihood scoring \cite{pll}, we define the mean score of a nonempty history as
 \begin{equation}
- S(x)=\frac{1}{n}\sum_{i=1}^{n}\log p_\theta(x_i\mid x^{(i)}).
+ S(x)=\frac{1}{|V(x)|}\sum_{i\in V(x)}
+ \log p_{\theta}(x_i\mid x^{[i]}),
+ \label{eq:pll}
 \end{equation}
-The implementation excludes padding and special tokens and batches masked copies. Length normalization allows comparison of histories of different sizes, although deleting an unpredictable but genuine preference can still improve the proxy.
+where $V(x)$ contains the valid item positions. The predictor applies a log softmax to the logits at each masked position. The implementation excludes padding and special symbols and batches at most 512 masked copies at a time. Averaging reduces the mechanical preference that a sum of negative log probabilities would give shorter histories. It does not eliminate the incentive to delete surprising items.
 
-The sequence rule accepts a proposed history $z$ only if $S(z)-S(x)>\delta$. Equality at zero margin retains the previous sequence. The edit rule tests each proposal against the same original prefix and applies surviving operations from right to left. Independently favorable edits can interact when combined. The acceptance decision uses the prefix alone. The held-out item is reserved for evaluation.
+Let $z$ denote the proposed sequence. Our sequence-level rule is
+\begin{equation}
+ x^{(r+1)}=\begin{cases}
+ z & S(z)-S(x^{(r)})>\delta,\\
+ x^{(r)} & \text{otherwise}.
+ \end{cases}
+\end{equation}
+At $\delta=0$ an exact tie retains the previous version. A negative margin tolerates some deterioration. For edit-level rollback, the system applies each operation separately to the starting prefix and compares each candidate with the same reference score. It reconstructs the final history from accepted operations in descending position order to avoid shifting the indices of earlier edits. This procedure does not guarantee that the combined score improves. The batch stops when no accepted history changes or when its budget $R$ is exhausted. Only changed proposals require rescoring.
 
-\subsection{Training-only checks}
-The popularity gate varies deletion confidence requirements across five training-frequency buckets. The graph gate checks neighborhood compatibility using pointwise mutual information from training co-occurrences. A rare item can have few recorded neighbors even when relevant. We examine these filters separately and report the coldest bucket explicitly.
+\subsection{Popularity and neighborhood checks}
+We sort item identifiers by descending training frequency and allocate them to five buckets of approximately equal cumulative interaction mass. Bucket zero contains frequent items. The minimum deletion probabilities for buckets zero through four are $0.50$, $0.50$, $0.55$, $0.65$ and $0.80$. Unseen items receive the strictest threshold. These heuristic values test whether a conservative rule preserves rare evidence. They were not fitted to a validation optimum.
 
-\section{Evaluation}
-The artifact contains processed Beauty, Sports, and Yelp splits. The pilot uses the first 200 Beauty test histories, an epoch-one lightweight checkpoint, hidden dimension 32, length limit 25, at most three insertions per position, and batches of 32. Each target competes with 99 supplied negatives. For rank $q_u$ of the held-out item and $N$ histories, we compute
-\begin{align}
- \mathrm{HR}@k &= N^{-1}\sum_u \mathbf{1}[q_u\le k],\\
- \mathrm{MRR}@k &= N^{-1}\sum_u \mathbf{1}[q_u\le k]/q_u .
-\end{align}
-The candidate set affects both measures. Full-catalog rankings and results on the other datasets remain open. The recorded seeds 0, 1, and 2 reuse weights and histories. Their identical metrics cannot measure variability across independently trained models.
+For the neighborhood check, we count unordered pairs of distinct items at distances of one to five in training histories. Let $c_{ab}$ and $C$ denote the pair count and total number of eligible pairs. Let $f_a$ and $F$ denote the single-item frequency and total training occurrences. Our association statistic adapts pointwise mutual information \cite{pmi}:
+\begin{equation}
+ g(a,b)=\log_2\frac{c_{ab}/C}{(f_a/F)(f_b/F)}.
+\end{equation}
+The numerator and marginals use different counting units, so the resulting statistic is a heuristic association score. Missing pairs and identical items contribute zero. We average over valid neighbors within two positions of the operation. A mean of at least one vetoes deletion, and a negative mean blocks insertion. The two checks act before verification. We log surviving proposals separately from reversals.
+
+\section{Dataset and Experimental Design}
+\subsection{Beauty data and preprocessing}
+We use the processed Amazon Beauty histories distributed with the project, drawn from the Amazon product review data \cite{amazon}. Beauty has both a compatible lightweight checkpoint and a supplied corruption file aligned with its test targets. The repository also contains Sports and Yelp data. Their full-size checkpoints are outside this comparison. We did not pool results across domains.
+
+The documented preparation orders interactions by timestamp, filters users and items with fewer than five interactions, assigns positive integer identifiers and retains the latest 50 events. The final event is the test target and the penultimate event is reserved for validation. Test-time prediction includes that penultimate event in the prefix. We inspected the supplied files directly. Table~\ref{tab:data} describes lengths including the target, before truncation to the lightweight input width.
 
 \begin{table}[t]
-\caption{Beauty pilot. The last column uses noisy histories. The remaining columns use the original test split.}
-\label{tab:main}\centering\footnotesize
+\centering\footnotesize
+\caption{Beauty file audit. The full test file contains 194,682 item occurrences and 12,101 distinct item identifiers.}
+\label{tab:data}
 \begin{tabular}{@{}lrrrr@{}}
 \toprule
-Method & HR@10 & MRR@5 & MRR@10 & Noisy HR@10\\
+Histories & Rows & Mean length & Median & Over 25\\
 \midrule
-\input{results}
-\end{tabular}
-\end{table}
-
-\section{Results}
-\subsection{Where the difference appears}
-Table~\ref{tab:main} compares seven configurations. At five, every method retrieves 28 targets. At ten, each retrieves 44. Both unchecked iteration and sequence rollback improve MRR by 0.0025 at each cutoff. Over 200 histories, this corresponds to a net gain of 0.5 in the sum of reciprocal ranks. A single move from second to first could produce that magnitude. Aggregate scores cannot establish how many users benefited or whether gains offset losses. Equal hit counts can also conceal changes in which users received hits.
-
-\subsection{Sensitivity}
-At seed zero, increasing the round budget from one to two accounts for the entire observed gain. Budgets of three and five produce the same sampled metrics as two. At three rounds, margins of $-0.10$ and $0$ yield MRR@10 of 0.1019, whereas $0.05$ and $0.10$ yield 0.0994. A negative margin permits a small decline in the score. These are descriptive comparisons on the evaluation subset. Selecting a threshold for future use requires a separate validation split.
-
-\begin{table}[t]
-\caption{Seed-zero diagnostic. The baseline and combined checks produce the same hit rate in each popularity bucket.}
-\centering
-\begin{tabular}{@{}lrrrrr@{}}
-\toprule
-Bucket & 0 (hot) & 1 & 2 & 3 & 4 (cold)\\
-\midrule
-Histories & 20 & 30 & 25 & 43 & 82\\
-Hits at ten & 9 & 18 & 7 & 8 & 2\\
-HR@10 & .4500 & .6000 & .2800 & .1860 & .0244\\
+Full original & 22,362 & 8.706 & 6 & 722\\
+Pilot original & 200 & 12.545 & 9 & 19\\
+Pilot corrupted & 200 & 12.525 & 9 & 20\\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\subsection{When the filters prevent changes}
-The combined configuration records zero proposed edits after constraints and stops in round one at seed zero. There are no rejected edits in that trace. Its unchanged score therefore provides little evidence about the quality of the acceptance decision. The coldest group contains 82 histories and only two hits. No improvement is visible for that group. On noisy histories, a higher hit count than on the original split cannot by itself establish recovery from corruption. A paired analysis would need to identify the altered histories and track their target ranks.
+The corruption generator protects the last two events. It uses nominal probabilities of 0.8 for keeping an event, 0.1 for deleting it and 0.1 for inserting an item before it, subject to length and operation constraints. We use the stored realization to hold corruption fixed across methods. After truncation, 142 of 200 prefixes differ between the two files. All 200 pairs retain the same target. Each supplied candidate list contains 99 distinct negatives and excludes the target.
 
-\section{Reproducibility and DevOps}
-\subsection{Experiment artifact}
-The repository includes split files, weights, the runner, a raw CSV, and a diagnostic report \cite{repo}. Running \texttt{python run\_experiments.py --lite} evaluates Beauty. A script checks coverage of seeds and splits before generating Table~\ref{tab:main} from the CSV. Bucket counts come from the report. We exclude elapsed time from the accuracy comparison because processor load, cache state, and early stopping affect timings.
+\subsection{Sample size and checkpoint}
+The original lightweight protocol takes the first 200 file rows. We retain this choice to reproduce the previous experiment exactly and to audit every target across 50 recorded configurations and repeats. At batch size 32, each evaluation requires seven batches. The ablation and sensitivity runs therefore cover 10,000 history evaluations before counting any additional masked copies. A budget of 200 also gives an interpretable resolution of $1/200=0.005$ in hit rate. A single move from second to first changes mean reciprocal rank by 0.0025. This is sufficient for tracing individual contributions and exercising the software. It is a poor basis for estimating small population differences. The subset covers only 0.89\% of the rows and overrepresents long histories, as Table~\ref{tab:data} shows.
 
-\subsection{Serving and continuous integration}
-The Angular dashboard sends requests through Nginx to PHP. PHP validates the dataset, sequence index, and correction parameters before forwarding inference to an internal Python service. Historical aggregate metrics remain fixed when a visitor changes the controls for one prediction.
+We use the supplied epoch-one Beauty weights with hidden width 32, one attention head, one shared encoder layer and a vocabulary of 12,104 entries including three reserved symbols. Evaluation mode disables dropout. The same checkpoint, candidate order and input width are used throughout. This isolates inference behavior and avoids conflating a change in architecture with additional training. It also limits conclusions to an early checkpoint.
 
-Separate GitHub Actions jobs check PHP responses, the Python model, and the Angular production build. An integration job starts the services with Docker Compose, exercises the public route, and requests a correction through a browser. Ansible checks the monitoring package inside each container and verifies visibility of process memory. Repeating the playbook checks idempotence.
+\subsection{Four experimental stages}
+The first stage establishes a single-pass reference and compares it with three unchecked rounds. The reference preserves the original STEAM routine. The unchecked variant tests whether revisiting an edited prefix changes predictions without a score gate. The second stage compares sequence and edit verification, then adds popularity and graph restrictions separately to sequence verification and together to edit verification. The combined policy tests the most restrictive design. Its comparison with the sequence variants changes more than one factor and cannot isolate either filter alone. These seven policies are evaluated on both splits at seeds 0, 1 and 2, giving 42 records.
 
-\subsection{Local replication}
-A fresh CPU evaluation reproduced the identifiers and all four ranking metrics in all 50 CSV rows, including the sensitivity sweeps. We excluded runtime from the comparison. Five model tests passed. With all three containers healthy, the HTTP checks and a headless Edge session exercised the correction path. The first Ansible run installed process tools in the UI and model containers. The API already had them. The second run reported zero changes and zero failures on all three services.
+The third stage varies the margin at three rounds and the round budget at zero margin, using four settings per sweep and seed zero on the original split. The one-round entry is the legacy baseline with rollback disabled. The other budgets enable sequence verification. These eight records complete the 50-row experiment. The fourth stage replays seed zero to recover paired ranks, compare the constrained one-pass implementation with the legacy routine, count decisions by round and measure input sensitivity. These diagnostics are separate from the original CSV. The four experimental stages serve different purposes and are distinct from the number of correction rounds.
 
-\subsection{Cloud deployment design}
-The infrastructure template specifies an Ubuntu EC2 instance with HTTP ingress. The deployment workflow uses Systems Manager to retrieve a tested revision and run Compose and Ansible. The local demonstration displays a simulated Mumbai configuration and checks the dashboard page, experiment count, and model response on the serving host. No EC2 instance was provisioned for these checks. The results establish local functionality only. Cloud latency, public reachability, permissions, and availability remain untested.
+\subsection{Ranking measures and input sensitivity}
+Let $s_j$ be the logit of candidate $j$ and $D_u$ the 99 negatives for history $u$. The sampled rank is $q_u=1+\sum_{j\in D_u}\mathbf{1}[s_j\geq s_{y_u}]$. Ties therefore count against the target. Following sampled hit-rate evaluation and truncated reciprocal ranking \cite{ncf,trec,sampled}, for $k\in\{5,10\}$ we report
+\begin{align}
+ \mathrm{HR}@k &= \frac{1}{N}\sum_{u=1}^{N}\mathbf{1}[q_u\leq k],\\
+ \mathrm{MRR}@k &= \frac{1}{N}\sum_{u=1}^{N}
+ \frac{\mathbf{1}[q_u\leq k]}{q_u}.
+\end{align}
+The first measures retrieval within the cutoff. The second rewards an earlier position among retrieved items.
+
+The inputs are ordered identifiers. There are no named demographic or product covariates to rank. We therefore treat relative positions as input features and conduct a removal analysis \cite{removal}. We choose a window of 12 recent positions, half the maximum predictor context, to compare more than ten positions while retaining a common group. Let $H$ contain the 56 original histories with at least 12 entries after sequence rollback, and let $h_u^{-\ell}$ omit the item $\ell$ positions from the end of $h_u$. With $L_u(h)=\log p_\theta(y_u\mid h)$ at the appended mask, we compute
+\begin{equation}
+ I_\ell=\frac{1}{|H|}\sum_{u\in H}
+ |L_u(h_u)-L_u(h_u^{-\ell})|.
+\end{equation}
+We score the 672 perturbed prefixes without rerunning correction. The target is used only for this retrospective diagnostic. The log probabilities use the full output softmax, whereas the ranking experiment uses sampled candidates.
+
+\section{Results and Model Evaluation}
+\subsection{Retrieval and ordering}
+Table~\ref{tab:main} separates the two test conditions and reports all four metrics for each. The original split yields 28 hits at five and 44 at ten for every method. Unchecked iteration and sequence rollback share the highest MRR@10, improving from 0.099391 to 0.101891 before rounding to four decimals. The absolute difference of 0.0025 corresponds to about 2.52\% of the baseline. Every evaluation seed reproduces the same values. As the weights and cases are shared, we do not treat this agreement as evidence of statistical significance.
+\input{results}
+
+The paired audit resolves where the difference originates. Relative to single-pass STEAM, three targets move upward under unchecked iteration. In file order, row 9 moves from second to first, row 70 from 97th to 96th and row 168 from 59th to 57th. All other ranks are unchanged. Only row 9 contributes to the change at either reported cutoff. Its contribution is $(1-1/2)/200=0.0025$. Excluding that history leaves identical truncated reciprocal ranks for every remaining pair. The constrained one-pass diagnostic gives the same ranks as legacy STEAM across all 200 original cases. On these inputs the difference appears after the first pass.
+
+\subsection{What verification changes}
+Sequence rollback on the original split accepts all 13 operations in the first round and all three in the second. The third round proposes none. Its final ranks agree with unchecked iteration on every history. The equality is stronger than an aggregate tie. There is no rejected operation to which the improvement can be attributed. By contrast, the combined configuration records no surviving proposal in its first round and immediately stops. Its unchanged score therefore gives little information about how well edit-level verification handles genuinely ambiguous changes.
+
+On the corrupted split all policies retrieve 45 targets at ten. For the baseline and both three-round controls, the original 44 hits remain hits and one additional target enters the cutoff. The unchecked configuration reaches MRR@10 of 0.102391, while sequence rollback reaches 0.099891. The difference between those policies again comes from row 9. Its target reaches first place only when iteration proceeds without verification. This is the sole rank disagreement between their 200 corrupted predictions.
+
+Table~\ref{tab:trace} shows that the verifier rejects two operations in each noisy round. Reconsidering an unchanged prefix in a batch can generate the same proposal again, so six rejections need not represent six users or six distinct edits. The constrained one-pass routine also differs from legacy correction on one noisy row, moving its target from rank 99 to 92. This difference has no effect on the reported cutoffs but limits interpretations of lower-ranked movements. Unchecked iteration is the strongest descriptive control across the two conditions. There is insufficient evidence to designate a generally superior model.
+
+\subsection{Budget, input sensitivity and popularity}
+Table~\ref{tab:sweep} places the earliest observed MRR increase at a budget of two. Budgets of three and five recover the same scores. In this recorded sweep a five-round budget takes 2.40 seconds, compared with 1.96 seconds for two. The early stop makes the budget an upper bound on work. The three-round zero-margin configuration also appears in the margin sweep, where it takes 3.98 seconds rather than 2.37 seconds. This variation cautions against treating a single timing as an estimate of deployment latency. Raising the margin to 0.05 or 0.10 returns both MRR measures to baseline.
+
+Among the 12 positions tested in Table~\ref{tab:features}, removing the eleventh item from the end produces the largest mean absolute change, 0.022780 nats. The smallest value across all twelve is 0.022105 at lag seven. The entire range is less than 0.0007 nats. The ordering is therefore weak evidence for favoring any particular position. Removing an item shortens the prefix and shifts other positions. The measured response includes both effects and cannot identify a causal preference.
+
+Table~\ref{tab:buckets} shows that the coldest group supplies 82 of the 200 targets but only two of the 44 hits. The second bucket has the highest observed rate, with 18 hits from 30 histories. Neither the popularity gate nor the graph check increases the coldest group's hit count. The aggregate hit rate conceals how unevenly the retrieved targets are distributed across popularity groups.
+
+\section{Reproducibility and DevOps Pipeline}
+\subsection{From experiment records to a tested service}
+A model depends on the data preparation, configuration and serving logic around it \cite{debt}. We version the lightweight checkpoint, split files, inference code and comparison data together. The command \texttt{python run\_experiments.py --lite} generates the original evaluation matrix. A separate CPU replay reproduced all four metrics across all 50 records. Timings were excluded from the comparison. The command \texttt{python paper/audit.py} produces paired ranks, round traces and position sensitivities. The table generator checks seed coverage, recomputes metrics from paired ranks for the three main policies and generates Tables~\ref{tab:main}--\ref{tab:buckets}.
+
+The Angular dashboard sends requests through Nginx to PHP. The API checks the dataset, correction options and sequence index before forwarding inference to an internal Python service. The dashboard presents the seven historical ablations separately from the prediction for one example. The interactive service scores catalog items, whereas the pilot evaluates each held-out target against 99 supplied negatives. The visible recommendation list consequently serves a different purpose from the sampled evaluation.
+
+\subsection{Continuous integration and deployment boundaries}
+GitHub Actions runs independent checks for PHP, the Python model, Angular and the IEEE manuscript. The integration job starts all three services through Docker Compose and waits for health checks. HTTP tests exercise cross-origin access and validation. A browser test requests a correction and checks whether the interface distinguishes an unavailable model from a working API. Ansible inspects the monitoring package and queries the main process in each container. The repeated local run reported zero changes and zero failures on all three services.
+
+The infrastructure template describes an Ubuntu EC2 host and a deployment workflow through Systems Manager. The demonstration uses a simulated Mumbai configuration with local service checks. No public EC2 instance was provisioned for this study. The verified artifacts are available on the \texttt{capstone/reproducible-deployment} branch of \url{https://github.com/MemoryerTheOne/STEAM-DevOpsLab}.
+
+\section{Discussion}
+The central question is what a reviewer should infer from the improvement in reciprocal rank. The answer depends on whether the intended benefit is better ordering or broader retrieval. For a shopper shown a single product, moving the desired item into first place may be useful. For a shopper examining five products, that same item was already visible. In the original pilot the entire improvement comes from this distinction for one case. A relative increase of about two and a half percent sounds substantial until the underlying change is expressed in units of people and positions.
+
+The acceptance trace also changes how we interpret the sequence verifier. On the original histories the extra scoring work never changes the decision to accept. If we had compared only the verified policy and the baseline, the numerical result would have been identical but the explanation could have been wrong. On corrupted histories verification does intervene. In the only case where the final ranks of the two iterative policies disagree, the verified policy loses the better ordering. The model can find a prefix easier to reconstruct without finding it more useful for forecasting. This distinction is particularly important when the same learned representations are used to propose, assess and exploit changes.
+
+The restrictive configuration illustrates another interpretation problem. A system that proposes no edits has no opportunity to damage a history, but also no opportunity to repair it. A low count of rejected operations is meaningful only alongside the number that reached the verifier. In an operational setting we would record candidate counts before each gate, counts after filtering and the fraction of histories that actually change. A sudden fall in proposals could then be investigated separately from a change in the acceptance rate.
+
+The popularity results suggest that preserving rare evidence and retrieving rare targets require separate tests. Raising the deletion threshold can protect an unusual input while leaving its representation too weak to influence the final ranking. Two hits in the coldest group provide little basis for tuning five thresholds. The narrow spread of the position scores gives a similar warning. Removing any one of the examined positions has a comparable average effect in the longer histories. Fixing a particular lag as indispensable would place more weight on the measured ordering than these data support.
+
+For the next evaluation, a two-round unchecked policy merits a direct test against the two-round verified configuration that reached the observed plateau. A verification rule would earn its additional computation if it prevented harmful changes across independent samples, especially when those changes moved targets outside the visible list. An evaluation designed around these transitions would let a practitioner weigh prevented losses against missed improvements. It would also reveal whether the verifier helps users who receive little benefit from the baseline.
+
+\section{Limitations and Future Work}
+The first 200 rows are a convenience sample with longer histories than the complete test file. The results concern one category, one lightweight checkpoint and one stored corruption realization. Repeated evaluation seeds do not capture training variation. The 56 histories used for the positional audit are a further selected subset. Their sensitivity estimates do not describe short histories. A future comparison should sample across length and frequency groups, train independent checkpoints and report paired uncertainty intervals using users as the resampling unit.
+
+The candidate sets exclude most catalog items. A full-catalog evaluation could produce different ranks and different relative effects of verification. Future experiments should freeze margins on validation data, test several corruption levels and compare with an independently trained verifier. Recording the identity of rejected proposals would distinguish repeated vetoes from distinct errors. Finally, the local pipeline verifies functional behavior. Public reachability, concurrent request latency, resource costs and recovery on cloud infrastructure remain unmeasured.
 
 \section{Conclusion}
-The first 200 histories form a convenience sample. A larger study should train multiple checkpoints, retain paired per-user ranks, and estimate uncertainty on independent test sets. Recording proposals by popularity before and after each filter would separate lack of opportunity from effective rejection. In this pilot, iteration alone accounts for the observed gain. Whether rollback prevents harmful changes under heavier corruption remains unresolved.
+We evaluated whether a recommender should verify its own revisions before predicting the next item. The study contributes an explicit acceptance rule with sequence and edit granularity, an unchecked control at the same round budget, and a paired audit that connects individual ranks with aggregate results. On the original Beauty histories, the verifier accepted every proposed operation. One second-to-first move explains the complete reciprocal-rank improvement. On the corrupted histories, unchecked iteration retained that move and verification did not. The combined filters eliminated all first-round proposals on the original split.
 
-\begin{thebibliography}{2}
-\bibitem{steam} Y. Lin \emph{et al.}, \emph{A Self-Correcting Sequential Recommender}, Proc. ACM Web Conf., 2023, pp. 1283--1293.
-\bibitem{repo} STEAM experiment and deployment artifact. [Online]. Available at \url{https://github.com/MemoryerTheOne/STEAM-DevOpsLab}
+These findings establish a practical test for future rollback methods. They should demonstrate which harmful changes they prevent, how often they suppress beneficial changes and whether the resulting tradeoff improves retrieval across independent histories. The accompanying pipeline makes those comparisons inspectable by keeping the weights, evaluation records, inference service and manuscript tables together. The most informative result of this pilot is the ability to distinguish a useful extra correction pass from a benefit of the acceptance rule itself.
+
+\IEEEtriggeratref{30}
+\begin{thebibliography}{34}
+\bibitem{wangsurvey} S. Wang \emph{et al.}, ``Sequential recommender systems: Challenges, progress and prospects,'' in \emph{Proc. IJCAI}, 2019, pp. 6332--6338.
+\bibitem{fang} H. Fang, D. Zhang, Y. Shu, and G. Guo, ``Deep learning for sequential recommendation: Algorithms, influential factors, and evaluations,'' \emph{ACM Trans. Inf. Syst., vol. 39, no. 1}, 2020, pp. 1--42.
+\bibitem{adt} W. Wang, F. Feng, X. He, L. Nie, and T.-S. Chua, ``Denoising implicit feedback for recommendation,'' in \emph{Proc. WSDM}, 2021, pp. 373--381.
+\bibitem{sgdl} Y. Gao \emph{et al.}, ``Self-guided learning to denoise for robust recommendation,'' in \emph{Proc. SIGIR}, 2022, pp. 1412--1422.
+\bibitem{steam} Y. Lin \emph{et al.}, ``A self-correcting sequential recommender,'' in \emph{Proc. ACM Web Conf.}, 2023, pp. 1283--1293.
+\bibitem{bpr} S. Rendle, C. Freudenthaler, Z. Gantner, and L. Schmidt-Thieme, ``BPR: Bayesian personalized ranking from implicit feedback,'' in \emph{Proc. UAI}, 2009, pp. 452--461.
+\bibitem{ncf} X. He, L. Liao, H. Zhang, L. Nie, X. Hu, and T.-S. Chua, ``Neural collaborative filtering,'' in \emph{Proc. WWW}, 2017, pp. 173--182.
+\bibitem{fpmc} S. Rendle, C. Freudenthaler, and L. Schmidt-Thieme, ``Factorizing personalized Markov chains for next-basket recommendation,'' in \emph{Proc. WWW}, 2010, pp. 811--820.
+\bibitem{fossil} R. He and J. McAuley, ``Fusing similarity models with Markov chains for sparse sequential recommendation,'' in \emph{Proc. ICDM}, 2016, pp. 191--200.
+\bibitem{gru} B. Hidasi, A. Karatzoglou, L. Baltrunas, and D. Tikk, ``Session-based recommendations with recurrent neural networks,'' in \emph{Proc. ICLR}, 2016.
+\bibitem{caser} J. Tang and K. Wang, ``Personalized top-N sequential recommendation via convolutional sequence embedding,'' in \emph{Proc. WSDM}, 2018, pp. 565--573.
+\bibitem{srgnn} S. Wu, Y. Tang, Y. Zhu, L. Wang, X. Xie, and T. Tan, ``Session-based recommendation with graph neural networks,'' in \emph{Proc. AAAI}, 2019, pp. 346--353.
+\bibitem{attention} A. Vaswani \emph{et al.}, ``Attention is all you need,'' \emph{Advances in Neural Information Processing Systems, vol. 30}, 2017.
+\bibitem{sasrec} W.-C. Kang and J. McAuley, ``Self-attentive sequential recommendation,'' in \emph{Proc. ICDM}, 2018, pp. 197--206.
+\bibitem{bert} J. Devlin, M.-W. Chang, K. Lee, and K. Toutanova, ``BERT: Pre-training of deep bidirectional transformers for language understanding,'' in \emph{Proc. NAACL-HLT}, 2019, pp. 4171--4186.
+\bibitem{bert4rec} F. Sun \emph{et al.}, ``BERT4Rec: Sequential recommendation with bidirectional encoder representations from transformer,'' in \emph{Proc. CIKM}, 2019, pp. 1441--1450.
+\bibitem{pll} J. Salazar, D. Liang, T. Q. Nguyen, and K. Kirchhoff, ``Masked language model scoring,'' in \emph{Proc. ACL}, 2020, pp. 2699--2712.
+\bibitem{rearec} J. Tang \emph{et al.}, ``Think before recommend: Unleashing the latent reasoning power for sequential recommendation,'' \emph{arXiv:2503.22675}, 2025.
+\bibitem{basket} Y. Qin, P. Wang, and C. Li, ``The world is binary: Contrastive learning for denoising next basket recommendation,'' in \emph{Proc. SIGIR}, 2021, pp. 859--868.
+\bibitem{s3} K. Zhou \emph{et al.}, ``S3-Rec: Self-supervised learning for sequential recommendation with mutual information maximization,'' in \emph{Proc. CIKM}, 2020, pp. 1893--1902.
+\bibitem{cl} X. Xie \emph{et al.}, ``Contrastive learning for sequential recommendation,'' in \emph{Proc. ICDE}, 2022, pp. 1259--1273.
+\bibitem{duo} R. Qiu, Z. Huang, H. Yin, and Z. Wang, ``Contrastive learning for representation degeneration problem in sequential recommendation,'' in \emph{Proc. WSDM}, 2022, pp. 813--823.
+\bibitem{fmlp} K. Zhou, H. Yu, W. X. Zhao, and J.-R. Wen, ``Filter-enhanced MLP is all you need for sequential recommendation,'' in \emph{Proc. ACM Web Conf.}, 2022, pp. 2388--2399.
+\bibitem{ssd} C. Zhang, Q. Han, R. Chen, X. Zhao, P. Tang, and H. Song, ``SSDRec: Self-augmented sequence denoising for sequential recommendation,'' \emph{arXiv:2403.04278}, 2024.
+\bibitem{sampled} W. Krichene and S. Rendle, ``On sampled metrics for item recommendation,'' in \emph{Proc. ACM RecSys}, 2020, pp. 174--182.
+\bibitem{leak} Y. Ji, A. Sun, J. Zhang, and C. Li, ``A critical study on data leakage in recommender system offline evaluation,'' \emph{arXiv:2010.11060}, 2020.
+\bibitem{pop} H. Abdollahpouri, R. Burke, and B. Mobasher, ``Managing popularity bias in recommender systems with personalized re-ranking,'' \emph{arXiv:1901.07555}, 2019.
+\bibitem{removal} I. Covert, S. Lundberg, and S.-I. Lee, ``Explaining by removing: A unified framework for model explanation,'' \emph{J. Mach. Learn. Res., vol. 22}, 2021, pp. 1--90.
+\bibitem{progress} M. Ferrari Dacrema, P. Cremonesi, and D. Jannach, ``Are we really making much progress? A worrying analysis of recent neural recommendation approaches,'' in \emph{Proc. ACM RecSys}, 2019, pp. 101--109.
+\bibitem{replicate} A. Petrov and C. Macdonald, ``A systematic review and replicability study of BERT4Rec for sequential recommendation,'' \emph{arXiv:2207.07483}, 2022.
+\bibitem{pmi} K. W. Church and P. Hanks, ``Word association norms, mutual information, and lexicography,'' \emph{Computational Linguistics, vol. 16, no. 1}, 1990, pp. 22--29.
+\bibitem{amazon} J. McAuley, C. Targett, Q. Shi, and A. van den Hengel, ``Image-based recommendations on styles and substitutes,'' in \emph{Proc. SIGIR}, 2015, pp. 43--52.
+\bibitem{trec} E. M. Voorhees, ``The TREC-8 question answering track report,'' in \emph{Proc. 8th Text Retrieval Conf., NIST SP 500-246}, 1999.
+\bibitem{debt} D. Sculley \emph{et al.}, ``Hidden technical debt in machine learning systems,'' \emph{Advances in Neural Information Processing Systems, vol. 28}, 2015, pp. 2503--2511.
 \end{thebibliography}
 \end{document}
