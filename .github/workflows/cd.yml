@@ -10,7 +10,7 @@ permissions:
 concurrency: steam-review
 jobs:
   deploy:
-    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && vars.AWS_ROLE_ARN != ''
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository && vars.ENABLE_EC2_DEPLOY == 'true' && vars.AWS_ROLE_ARN != ''
     runs-on: ubuntu-latest
     environment: production
     steps:

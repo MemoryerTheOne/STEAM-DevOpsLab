@@ -11,4 +11,11 @@ with sync_playwright() as playwright:
         page.get_by_role('button', name='Run correction').click()
     assert response.value.ok and response.value.json()['ckpt_loaded']
     expect(page.locator('.insight-box')).to_contain_text('target Item')
+    page.get_by_role('link', name='EC2 simulation & service checks').click()
+    expect(page.get_by_text('LOCAL SIMULATION')).to_be_visible()
+    expect(page.locator('output[data-state=ok]')).to_have_count(3, timeout=60000)
+    page.route('**/api/run', lambda route: route.fulfill(status=503))
+    page.get_by_role('button', name='Run checks').click()
+    expect(page.locator('#model')).to_have_text('Check failed')
+    expect(page.locator('output[data-state=ok]')).to_have_count(2)
     browser.close()

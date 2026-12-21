@@ -27,6 +27,12 @@ curl -fsS http://localhost:8080/api/run -H 'Content-Type: application/json' -d '
 
 The equivalent direct endpoint is `http://localhost:8081/api.php?action=run`. For Angular development with the API and model running, use `cd frontend`, `npm ci`, then `npm start -- --proxy-config proxy.conf.json`. For a browser check, install Playwright in a test environment, run `python -m playwright install chromium`, then `python tests/browser.py`.
 
+## Demonstrate the deployment locally
+
+Open [EC2 simulation and service checks](http://localhost:8080/deployment.html) from the dashboard. The Mumbai region, Ubuntu version, instance type and HTTP rule illustrate the proposed configuration. This page makes three requests to the same application origin. It loads the studio page, counts the recorded experiments through PHP and requests two rounds of Beauty correction. **Run checks** repeats the requests. A failed check appears beside the affected service.
+
+The simulation uses no AWS credentials and makes no AWS API calls. It cannot validate an EC2 instance, security group, IAM role or public URL. The cloud deployment is deferred. Use the separate [EC2 template](infra/ec2.yaml) only when authorized to provision real resources.
+
 ## Reproduce the research
 
 Use Python 3.11 in a fresh Linux virtual environment. The historical CUDA dependencies in requirements.txt are separate from this CPU path.
@@ -51,7 +57,7 @@ ansible-playbook -i ansible/inventory.ini ansible/install_monitoring.yml
 
 When running in WSL with Docker Desktop on Windows, append `-e docker_cli=docker.exe` to the playbook command if the Linux Docker socket is unavailable.
 
-The integration workflow calls backend-ci.yml and frontend-ci.yml independently on pushes and pull requests. Both must succeed before the Compose, HTTP, browser and repeated Ansible checks. Configure the stack check as a required check in GitHub branch protection. The CD workflow accepts successful main pushes only. It skips deployment until AWS_ROLE_ARN is configured.
+The integration workflow calls backend-ci.yml and frontend-ci.yml independently on pushes and pull requests. Both must succeed before the Compose, HTTP, browser and repeated Ansible checks. Configure the stack check as a required check in GitHub branch protection. The CD workflow accepts successful main pushes only. EC2 deployment stays disabled unless ENABLE_EC2_DEPLOY is set to true and AWS_ROLE_ARN is configured.
 
 ## EC2 review environment
 
@@ -66,6 +72,6 @@ bash infra/deploy.sh "$(git rev-parse HEAD)"
 
 Cloud-init installs Docker, Compose v2, Ansible and the Systems Manager agent on Ubuntu. The script waits for the agent, checks out the supplied SHA via Run Command, starts the services, runs monitoring and inference checks, and prints the public URL. Rerun with a known good SHA for rollback.
 
-For automated deployments, configure the GitHub production environment with main-only deployment rules. Set repository variables AWS_REGION and AWS_ROLE_ARN. Restrict the AWS OIDC trust to this repository's production environment and the sts.amazonaws.com audience. The role needs CloudFormation DescribeStacks, SSM DescribeInstanceInformation, SendCommand for AWS-RunShellScript and this instance, and GetCommandInvocation. Provision the stack separately with an authorized operator. No static AWS keys are required in GitHub.
+For automated deployments, configure the GitHub production environment with main-only deployment rules. Set repository variables AWS_REGION and AWS_ROLE_ARN, then set ENABLE_EC2_DEPLOY to true only after provisioning and approval. Restrict the AWS OIDC trust to this repository's production environment and the sts.amazonaws.com audience. The role needs CloudFormation DescribeStacks, SSM DescribeInstanceInformation, SendCommand for AWS-RunShellScript and this instance, and GetCommandInvocation. Provision the stack separately with an authorized operator. No static AWS keys are required in GitHub.
 
 When the review is complete, disable CD by clearing the role variable and remove the review stack with `aws cloudformation delete-stack --stack-name steam-review`. This deletes the instance and its root disk.

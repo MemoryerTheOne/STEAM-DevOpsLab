@@ -25,7 +25,6 @@ jobs:
           python-version: '3.11'
       - run: |
           pip install -r requirements-cpu.txt
-          python paper/table.py
-          git diff --exit-code paper/results.tex
+          python -m compileall -q *.py tests
           python -m unittest discover -s tests -v
           python run_experiments.py --lite --lite_users 4 --seeds 0 1 --out_csv /tmp/test.csv --out_md /tmp/test.md

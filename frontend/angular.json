@@ -20,7 +20,7 @@
               "zone.js"
             ],
             "tsConfig": "tsconfig.app.json",
-            "assets": [],
+            "assets": ["src/deployment.html"],
             "styles": [
               "src/styles.css"
             ],

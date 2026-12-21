@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EC2 simulation | STEAM</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b1120;color:#eef5ff;font:16px/1.55 system-ui,sans-serif}
+main{margin:auto;max-width:1000px;padding:38px 5vw}
+header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+a{color:#75e7d8;text-underline-offset:4px}
+strong{font-size:13px;letter-spacing:.08em;color:#ffce80}
+h1{font-size:clamp(28px,5vw,44px);line-height:1.1;letter-spacing:-.04em;margin:40px 0 8px}
+h2{font-size:20px;margin:0}
+p,small,dt,time{color:#a9bbd2}
+p{margin:0 0 26px}
+section{background:#111e33;border:1px solid #2c405a;border-radius:16px;padding:22px;margin:18px 0}
+dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:15px;margin-bottom:0}
+dd{margin:3px 0;font-weight:600}
+.row{padding:16px 0;border-top:1px solid #2c405a}
+.row:first-of-type{margin-top:18px}
+output{color:#99b4ce;font:14px monospace}
+[data-state=ok]{color:#68e3ba}
+[data-state=error]{color:#ff998a}
+button{background:#69e4cf;color:#0a2231;padding:12px 18px;border:none;border-radius:9px;font-weight:700;cursor:pointer}
+button:disabled{opacity:.6;cursor:wait}
+</style>
+<main>
+<header><a href="/">&#8592; STEAM Studio</a><strong>LOCAL SIMULATION</strong></header>
+<h1>EC2 deployment preview</h1>
+<p>The host configuration is simulated. The checks below run against the current app. No AWS connection or cloud resources are used by this preview.</p>
+<section>
+<h2>Example EC2 configuration</h2>
+<dl>
+<div><dt>Region</dt><dd>Mumbai ? ap-south-1</dd></div>
+<div><dt>Instance type</dt><dd>t3.medium</dd></div>
+<div><dt>Operating system</dt><dd>Ubuntu 24.04 LTS</dd></div>
+<div><dt>Inbound rule</dt><dd>HTTP ? TCP 80</dd></div>
+</dl>
+</section>
+<section aria-live="polite">
+<h2>Application checks</h2>
+<small id="origin"></small>
+<div class="row">Angular studio<output id="ui"></output></div>
+<div class="row">PHP API and CSV<output id="api"></output></div>
+<div class="row">Python inference<output id="model"></output></div>
+<footer><button id="run">Run checks</button><time id="checked"></time></footer>
+</section>
+<small>These checks do not test EC2 networking, permissions or public reachability.</small>
+</main>
+<script>
+const el = id => document.getElementById(id);
+const render = (id, state, value) => {
+  el(id).dataset.state = state;
+  el(id).textContent = value;
+};
+async function check(id, path, verify, options = {}) {
+  render(id, 'pending', 'Checking...');
+  try {
+    const response = await fetch(path, {cache:'no-store', signal:AbortSignal.timeout(55000), ...options});
+    if (!response.ok) throw new Error();
+    const result = await verify(response);
+    if (!result) throw new Error();
+    render(id, 'ok', result);
+  } catch {
+    render(id, 'error', 'Check failed');
+  }
+}
+async function refresh() {
+  el('run').disabled = true;
+  el('checked').textContent = '';
+  el('origin').textContent = location.origin;
+  await Promise.all([
+    check('ui', '/', async r => (await r.text()).includes('<app-root') && 'Studio page served'),
+    check('api', '/api/summary', async r => {
+      const data = await r.json();
+      return data.status === 'ok' && data.total_rows > 0 && data.total_rows + ' experiment rows';
+    }),
+    check('model', '/api/run', async r => {
+      const data = await r.json();
+      return data.ckpt_loaded && data.dataset === 'Beauty' && data.recommendations?.length > 0 &&
+        data.recommendations.length + ' recommendations';
+    }, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({dataset:'Beauty',rounds:2})})
+  ]);
+  el('checked').textContent = 'Checked ' + new Date().toLocaleTimeString();
+  el('run').disabled = false;
+}
+el('run').onclick = refresh;
+refresh();
+</script>
+</html>
