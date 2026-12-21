@@ -1,0 +1,39 @@
+name: steam
+services:
+  model:
+    build: .
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/api/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+  api:
+    build:
+      context: .
+      dockerfile: php/Dockerfile
+    environment:
+      STEAM_BACKEND_URL: http://model:8080
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:4200}
+    depends_on:
+      model:
+        condition: service_healthy
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8081:80"
+    healthcheck:
+      test: ["CMD", "php", "-r", "exit(empty(json_decode(file_get_contents('http://localhost/api.php?action=health'),true)['csv_exists']) ? 1 : 0);"]
+      interval: 10s
+      retries: 6
+  ui:
+    build: frontend
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "${UI_BIND:-127.0.0.1:8080}:80"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"]
+      interval: 10s
+      retries: 6

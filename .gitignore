@@ -11,3 +11,15 @@ __pycache__/
 .pytest_cache/
 save_*/
 
+
+.deps/
+.pdf-tools/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.aws/
+paper/*.aux
+paper/*.log
+paper/*.out

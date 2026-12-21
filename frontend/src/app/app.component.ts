@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component } from '@angular/core';
+import { Component, OnInit } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 
 interface MetricCard {
@@ -31,6 +31,15 @@ interface CorrectionAction {
   note: string;
 }
 
+interface AblationRow {
+  variant: string;
+  hr5: number;
+  hr10: number;
+  mrr5: number;
+  mrr10: number;
+  runtime_sec: number;
+}
+
 @Component({
   selector: 'app-root',
   standalone: true,
@@ -38,45 +47,111 @@ interface CorrectionAction {
   templateUrl: './app.component.html',
   styleUrls: ['./app.component.css']
 })
-export class AppComponent {
-  datasets = ['Beauty', 'Sports', 'Yelp'];
+export class AppComponent implements OnInit {
+  datasets = ['Beauty'];
   selectedDataset = 'Beauty';
+  rounds = 3;
+  rollback = true;
+  popAware = true;
+  graphCheck = true;
+  seqIdx = 0;
+  loading = false;
+  modeLabel = 'STEAM lite CPU Backend';
 
-  metrics: MetricCard[] = [
-    { label: 'Recall@5', value: '0.182', delta: '+8.4%', trend: 'up' },
-    { label: 'Recall@10', value: '0.261', delta: '+6.9%', trend: 'up' },
-    { label: 'Recall@20', value: '0.385', delta: '+4.8%', trend: 'up' },
-    { label: 'MRR', value: '0.147', delta: '+7.1%', trend: 'up' }
-  ];
-
-  sequence: SequenceItem[] = [
-    { id: 101, name: 'Moisturizer', category: 'Beauty', type: 'keep' },
-    { id: 204, name: 'Facial Cleansing Brush', category: 'Beauty', type: 'keep' },
-    { id: 332, name: 'Vitamin C Serum', category: 'Beauty', type: 'delete' },
-    { id: 990, name: 'Sunscreen SPF 50', category: 'Beauty', type: 'keep' },
-    { id: 120, name: 'Lip Balm', category: 'Beauty', type: 'insert' },
-    { id: 441, name: 'Night Cream', category: 'Beauty', type: 'keep' }
-  ];
-
-  correctedActions: CorrectionAction[] = [
-    { kind: 'delete', label: 'Removed', item: 'Vitamin C Serum', note: 'Likely accidental click after repeated product switching.' },
-    { kind: 'insert', label: 'Inserted', item: 'Lip Balm', note: 'Missed item detected from adjacent activity pattern.' },
-    { kind: 'keep', label: 'Kept', item: 'Sunscreen SPF 50', note: 'Strong behavioral alignment with prior sessions.' }
-  ];
-
-  recommendations: Recommendation[] = [
-    { rank: 1, name: 'Hydrating Eye Cream', category: 'Skincare', score: 96, confidence: 'Very high' },
-    { rank: 2, name: 'Niacinamide Serum', category: 'Skincare', score: 92, confidence: 'High' },
-    { rank: 3, name: 'Cleanser Duo', category: 'Self-care', score: 88, confidence: 'High' },
-    { rank: 4, name: 'Daily SPF Mist', category: 'Sun care', score: 81, confidence: 'Medium' },
-    { rank: 5, name: 'Soft Cotton Pads', category: 'Beauty tools', score: 77, confidence: 'Medium' }
-  ];
+  metrics: MetricCard[] = [];
+  sequence: SequenceItem[] = [];
+  correctedActions: CorrectionAction[] = [];
+  recommendations: Recommendation[] = [];
+  ablations: AblationRow[] = [];
+  roundStats: any[] = [];
 
   performance = [
-    { label: 'Keep ratio', value: 62, color: '#4fd1c5' },
-    { label: 'Delete ratio', value: 18, color: '#f56565' },
-    { label: 'Insert ratio', value: 20, color: '#8b5cf6' }
+    { label: 'Keep ratio', value: 100, color: '#4fd1c5' },
+    { label: 'Delete ratio', value: 0, color: '#f56565' },
+    { label: 'Insert ratio', value: 0, color: '#8b5cf6' }
   ];
 
-  insightSummary = 'The corrected sequence produces a stronger next-item intent than the raw interaction history by removing noise and recovering a probable missed purchase.';
+  insightSummary = 'Loading STEAM lite backend results...';
+
+  ngOnInit(): void {
+    this.loadInitialResults();
+  }
+
+  async loadInitialResults(): Promise<void> {
+    this.loading = true;
+    try {
+      const resp = await fetch('/api/results');
+      if (!resp.ok) throw new Error('Request failed');
+      const data = await resp.json();
+      if (data.mode) {
+        this.modeLabel = data.mode;
+      }
+      if (Array.isArray(data.ablations) && data.ablations.length > 0) {
+        this.ablations = data.ablations;
+        const seqRb = data.ablations.find((a: AblationRow) => a.variant.includes('Seq-Level')) || data.ablations[0];
+        this.metrics = [
+          { label: 'HR@5 (99 neg)', value: seqRb.hr5.toFixed(4), delta: seqRb.variant, trend: 'up' },
+          { label: 'HR@10 (99 neg)', value: seqRb.hr10.toFixed(4), delta: 'Beauty lite', trend: 'up' },
+          { label: 'MRR@5 (99 neg)', value: seqRb.mrr5.toFixed(4), delta: 'R=3 vs R=1', trend: 'up' },
+          { label: 'MRR@10 (99 neg)', value: seqRb.mrr10.toFixed(4), delta: `${seqRb.runtime_sec.toFixed(2)}s`, trend: 'up' }
+        ];
+      }
+      if (data.initial_inference) {
+        this.applyInferenceResult(data.initial_inference);
+      }
+    } catch (err) {
+      this.insightSummary = 'Backend API not reachable; ensure server.py is running.';
+    } finally {
+      this.loading = false;
+    }
+  }
+
+  async runCorrection(): Promise<void> {
+    this.loading = true;
+    try {
+      const resp = await fetch('/api/run', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          dataset: this.selectedDataset,
+          rounds: this.rounds,
+          rollback: this.rollback,
+          pop_aware: this.popAware,
+          graph_check: this.graphCheck,
+          seq_idx: this.seqIdx
+        })
+      });
+      if (!resp.ok) throw new Error('Request failed');
+      const data = await resp.json();
+      this.applyInferenceResult(data);
+    } catch {
+      this.insightSummary = 'Correction failed. Check the PHP API and model service.';
+    } finally {
+      this.loading = false;
+    }
+  }
+
+  private applyInferenceResult(data: any): void {
+    this.sequence = data.sequence || [];
+    this.recommendations = data.recommendations || [];
+    this.roundStats = data.round_stats || [];
+
+    const dist = data.distribution || { keep: 100, delete: 0, insert: 0 };
+    this.performance = [
+      { label: 'Keep ratio', value: dist.keep, color: '#4fd1c5' },
+      { label: 'Delete ratio', value: dist.delete, color: '#f56565' },
+      { label: 'Insert ratio', value: dist.insert, color: '#8b5cf6' }
+    ];
+
+    this.correctedActions = this.roundStats.map((rs: any) => ({
+      kind: rs.edits_rolled_back > 0 ? 'delete' : (rs.edits_accepted > 0 ? 'insert' : 'keep'),
+      label: `Round ${rs.round}`,
+      item: `${rs.edits_accepted} accepted / ${rs.edits_rolled_back} rolled back`,
+      note: `Changed ${rs.num_changed}/${rs.num_seqs} seq (${(rs.pct_changed || 0).toFixed(1)}%) in ${(rs.runtime_sec * 1000).toFixed(1)} ms`
+    }));
+
+    this.insightSummary =
+      `Ran ${data.mode} on ${data.dataset} (test user #${this.seqIdx + 1}, target Item #${data.target_item}) in ${data.runtime_ms} ms. ` +
+      `Raw length: ${data.raw_sequence?.length || 0} → Corrected length: ${data.corrected_sequence?.length || 0}.`;
+  }
 }

@@ -1,0 +1,28 @@
+name: Integration E2E
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  backend:
+    uses: ./.github/workflows/backend-ci.yml
+  frontend:
+    uses: ./.github/workflows/frontend-ci.yml
+  stack:
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose up -d --build --wait --wait-timeout 180
+      - run: python tests/http_check.py http://localhost:8080/api/ --model
+      - run: |
+          pip install ansible-core playwright
+          python -m playwright install --with-deps chromium
+          python tests/browser.py
+          ansible-playbook -i ansible/inventory.ini ansible/install_monitoring.yml
+          ansible-playbook -i ansible/inventory.ini ansible/install_monitoring.yml | tee /tmp/repeat
+          if grep -Eq 'changed=[1-9]' /tmp/repeat; then exit 1; fi
+        shell: bash
+      - if: failure()
+        run: docker compose logs
+      - if: always()
+        run: docker compose down

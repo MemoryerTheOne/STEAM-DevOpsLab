@@ -1,0 +1,31 @@
+name: Backend CI
+on: [workflow_call]
+permissions:
+  contents: read
+jobs:
+  php:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+      - run: |
+          php -l php/api.php
+          php -l php/index.php
+          php -S 127.0.0.1:8081 -t php &
+          curl --retry 8 --retry-connrefused -fsS http://127.0.0.1:8081/
+          python tests/http_check.py 'http://127.0.0.1:8081/api.php?action='
+  model:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: |
+          pip install -r requirements-cpu.txt
+          python paper/table.py
+          git diff --exit-code paper/results.tex
+          python -m unittest discover -s tests -v
+          python run_experiments.py --lite --lite_users 4 --seeds 0 1 --out_csv /tmp/test.csv --out_md /tmp/test.md

@@ -3,7 +3,7 @@
     <div class="brand">
       <div class="brand-mark">S</div>
       <div>
-        <p class="eyebrow">Sequential recommender</p>
+        <p class="eyebrow">{{ modeLabel }}</p>
         <h1>STEAM Recommendation Studio</h1>
       </div>
     </div>
@@ -15,7 +15,21 @@
           <option *ngFor="let dataset of datasets" [value]="dataset">{{ dataset }}</option>
         </select>
       </label>
-      <button type="button">Run correction</button>
+      <label>
+        Rounds
+        <select [(ngModel)]="rounds">
+          <option [ngValue]="1">1</option>
+          <option [ngValue]="2">2</option>
+          <option [ngValue]="3">3</option>
+          <option [ngValue]="5">5</option>
+        </select>
+      </label>
+      <label><input type="checkbox" [(ngModel)]="rollback" /> Rollback</label>
+      <label><input type="checkbox" [(ngModel)]="popAware" /> Pop-Aware</label>
+      <label><input type="checkbox" [(ngModel)]="graphCheck" /> Graph</label>
+      <button type="button" (click)="runCorrection()" [disabled]="loading">
+        {{ loading ? 'Running...' : 'Run correction' }}
+      </button>
     </div>
   </header>
 
@@ -50,8 +64,8 @@
 
     <section class="panel">
       <div class="panel-header">
-        <h2>Sequence correction</h2>
-        <span>Auto-detected</span>
+        <h2>Round &amp; Rollback Log</h2>
+        <span>{{ roundStats.length }} round(s)</span>
       </div>
 
       <div class="diff-list">
@@ -105,12 +119,32 @@
 
     <div class="panel">
       <div class="panel-header">
-        <h2>Insight</h2>
-        <span>Model readout</span>
+        <h2>STEAM lite Ablations (Beauty, 200 users)</h2>
+        <span>{{ ablations.length }} variants</span>
       </div>
 
-      <div class="insight-box">
-        {{ insightSummary }}
+      <div class="insight-box" style="overflow-x:auto;">
+        <table style="width:100%; border-collapse:collapse; font-size:12px;" *ngIf="ablations.length > 0">
+          <thead>
+            <tr>
+              <th style="text-align:left; padding:4px;">Variant</th>
+              <th style="padding:4px;">HR&#64;5</th>
+              <th style="padding:4px;">HR&#64;10</th>
+              <th style="padding:4px;">MRR&#64;5</th>
+              <th style="padding:4px;">MRR&#64;10</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let row of ablations">
+              <td style="padding:4px;">{{ row.variant }}</td>
+              <td style="text-align:center; padding:4px;">{{ row.hr5.toFixed(4) }}</td>
+              <td style="text-align:center; padding:4px;">{{ row.hr10.toFixed(4) }}</td>
+              <td style="text-align:center; padding:4px;">{{ row.mrr5.toFixed(4) }}</td>
+              <td style="text-align:center; padding:4px;">{{ row.mrr10.toFixed(4) }}</td>
+            </tr>
+          </tbody>
+        </table>
+        <p style="margin-top:8px;">{{ insightSummary }}</p>
       </div>
     </div>
   </section>

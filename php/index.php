@@ -76,8 +76,6 @@ $studioUrl = 'http://' . $hostName . ':8080';
         <label>Dataset:
           <select id="runDataset">
             <option value="Beauty">Beauty</option>
-            <option value="Sports">Sports</option>
-            <option value="Yelp">Yelp</option>
           </select>
         </label>
         <label>Rounds:
