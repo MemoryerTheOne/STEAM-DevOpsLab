@@ -1,0 +1,95 @@
+\documentclass[journal]{IEEEtran}
+\usepackage{amsmath,booktabs,url}
+\title{Iterative Self-Correction with Label-Free Rollback for Sequential Recommendation}
+\author{Muhammad Ehtisaam Ullah Khan\thanks{Correspondence: 232065@students.au.edu.pk.}}
+\begin{document}
+\maketitle
+\begin{abstract}
+A recommender can revise a user's history before predicting the next interaction. Additional passes may recover missing items or amplify earlier mistakes. We study a rule that scores proposed histories by masking observed items in turn. On 200 Beauty histories, three rounds with sequence-level rollback raise sampled mean reciprocal rank at ten from 0.0994 to 0.1019. Unchecked iteration reaches the same score. All seven configurations retrieve 44 held-out items in the top ten. The pilot identifies a small change in ranking under iteration and leaves the incremental benefit of verification unresolved. We provide a reproducible evaluation and a deployment pipeline that separates aggregate results from interactive predictions.
+\end{abstract}
+\begin{IEEEkeywords}
+Sequential recommendation, pseudo-log-likelihood, reproducibility.
+\end{IEEEkeywords}
+\section{Introduction}
+\IEEEPARstart{A}{ccidental} clicks can obscure a user's intent, while missing exposures can leave gaps in an otherwise coherent history. STEAM learns to keep, delete, or insert items before predicting the next interaction \cite{steam}. One correction pass makes every decision in the context of the observed history. A second pass can use the revised context. It can also amplify an early error by removing another genuine preference.
+
+We ask two questions. Does repeated correction improve the rank of held-out items? Given the same round budget, does verifying a proposal improve on accepting it directly? A comparison with one pass alone confounds additional editing opportunities with the acceptance rule. We therefore include unchecked iteration as a separate control and keep the trained weights fixed.
+
+\section{Method}
+\subsection{Proposing edits}
+Let $x=(x_1,\ldots,x_n)$ denote a history and $y$ the held-out interaction. At each round the corrector predicts an operation at every valid position. Insertions precede the corresponding item and stop at the end symbol or the insertion limit. The constrained path prevents deletion of the last observed item and bounds sequence length. The accepted history becomes the input to the next round. Iteration ends when the batch no longer changes or reaches the round budget $R$.
+
+\subsection{Label-free acceptance}
+For each valid position $i$, let $x^{(i)}$ replace that item with a mask. The recommender scores a history by its mean pseudo-log-likelihood
+\begin{equation}
+ S(x)=\frac{1}{n}\sum_{i=1}^{n}\log p_\theta(x_i\mid x^{(i)}).
+\end{equation}
+The implementation excludes padding and special tokens and batches masked copies. Length normalization allows comparison of histories of different sizes, although deleting an unpredictable but genuine preference can still improve the proxy.
+
+The sequence rule accepts a proposed history $z$ only if $S(z)-S(x)>\delta$. Equality at zero margin retains the previous sequence. The edit rule tests each proposal against the same original prefix and applies surviving operations from right to left. Independently favorable edits can interact when combined. The acceptance decision uses the prefix alone. The held-out item is reserved for evaluation.
+
+\subsection{Training-only checks}
+The popularity gate varies deletion confidence requirements across five training-frequency buckets. The graph gate checks neighborhood compatibility using pointwise mutual information from training co-occurrences. A rare item can have few recorded neighbors even when relevant. We examine these filters separately and report the coldest bucket explicitly.
+
+\section{Evaluation}
+The artifact contains processed Beauty, Sports, and Yelp splits. The pilot uses the first 200 Beauty test histories, an epoch-one lightweight checkpoint, hidden dimension 32, length limit 25, at most three insertions per position, and batches of 32. Each target competes with 99 supplied negatives. For rank $q_u$ of the held-out item and $N$ histories, we compute
+\begin{align}
+ \mathrm{HR}@k &= N^{-1}\sum_u \mathbf{1}[q_u\le k],\\
+ \mathrm{MRR}@k &= N^{-1}\sum_u \mathbf{1}[q_u\le k]/q_u .
+\end{align}
+The candidate set affects both measures. Full-catalog rankings and results on the other datasets remain open. The recorded seeds 0, 1, and 2 reuse weights and histories. Their identical metrics cannot measure variability across independently trained models.
+
+\begin{table}[t]
+\caption{Beauty pilot. The last column uses noisy histories. The remaining columns use the original test split.}
+\label{tab:main}\centering\footnotesize
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Method & HR@10 & MRR@5 & MRR@10 & Noisy HR@10\\
+\midrule
+\input{results}
+\end{tabular}
+\end{table}
+
+\section{Results}
+\subsection{Where the difference appears}
+Table~\ref{tab:main} compares seven configurations. At five, every method retrieves 28 targets. At ten, each retrieves 44. Both unchecked iteration and sequence rollback improve MRR by 0.0025 at each cutoff. Over 200 histories, this corresponds to a net gain of 0.5 in the sum of reciprocal ranks. A single move from second to first could produce that magnitude. Aggregate scores cannot establish how many users benefited or whether gains offset losses. Equal hit counts can also conceal changes in which users received hits.
+
+\subsection{Sensitivity}
+At seed zero, increasing the round budget from one to two accounts for the entire observed gain. Budgets of three and five produce the same sampled metrics as two. At three rounds, margins of $-0.10$ and $0$ yield MRR@10 of 0.1019, whereas $0.05$ and $0.10$ yield 0.0994. A negative margin permits a small decline in the score. These are descriptive comparisons on the evaluation subset. Selecting a threshold for future use requires a separate validation split.
+
+\begin{table}[t]
+\caption{Seed-zero diagnostic. The baseline and combined checks produce the same hit rate in each popularity bucket.}
+\centering
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+Bucket & 0 (hot) & 1 & 2 & 3 & 4 (cold)\\
+\midrule
+Histories & 20 & 30 & 25 & 43 & 82\\
+Hits at ten & 9 & 18 & 7 & 8 & 2\\
+HR@10 & .4500 & .6000 & .2800 & .1860 & .0244\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{When the filters prevent changes}
+The combined configuration records zero proposed edits after constraints and stops in round one at seed zero. There are no rejected edits in that trace. Its unchanged score therefore provides little evidence about the quality of the acceptance decision. The coldest group contains 82 histories and only two hits. No improvement is visible for that group. On noisy histories, a higher hit count than on the original split cannot by itself establish recovery from corruption. A paired analysis would need to identify the altered histories and track their target ranks.
+
+\section{Reproducibility and DevOps}
+\subsection{Experiment artifact}
+The repository includes split files, weights, the runner, a raw CSV, and a diagnostic report \cite{repo}. Running \texttt{python run\_experiments.py --lite} evaluates Beauty. A script checks coverage of seeds and splits before generating Table~\ref{tab:main} from the CSV. Bucket counts come from the report. We exclude elapsed time from the accuracy comparison because processor load, cache state, and early stopping affect timings.
+
+\subsection{Serving and continuous integration}
+The Angular dashboard sends requests through Nginx to PHP. PHP validates the dataset, sequence index, and correction parameters before forwarding inference to an internal Python service. Historical aggregate metrics remain fixed when a visitor changes the controls for one prediction.
+
+Separate GitHub Actions jobs check PHP responses, the Python model, and the Angular production build. An integration job starts the services with Docker Compose, exercises the public route, and requests a correction through a browser. Ansible checks the monitoring package inside each container and verifies visibility of process memory. Repeating the playbook checks idempotence.
+
+The infrastructure template specifies an Ubuntu EC2 instance with HTTP ingress. The deployment workflow uses Systems Manager to retrieve a tested revision and run Compose and Ansible. The design provides a path to deployment. The pilot contains no cloud latency, throughput, or availability measurements.
+
+\section{Conclusion}
+The first 200 histories form a convenience sample. A larger study should train multiple checkpoints, retain paired per-user ranks, and estimate uncertainty on independent test sets. Recording proposals by popularity before and after each filter would separate lack of opportunity from effective rejection. In this pilot, iteration alone accounts for the observed gain. Whether rollback prevents harmful changes under heavier corruption remains unresolved.
+
+\begin{thebibliography}{2}
+\bibitem{steam} Y. Lin \emph{et al.}, \emph{A Self-Correcting Sequential Recommender}, Proc. ACM Web Conf., 2023, pp. 1283--1293.
+\bibitem{repo} STEAM experiment and deployment artifact. [Online]. Available at \url{https://github.com/MemoryerTheOne/STEAM-DevOpsLab}
+\end{thebibliography}
+\end{document}
