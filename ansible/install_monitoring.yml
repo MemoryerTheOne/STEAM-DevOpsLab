@@ -3,7 +3,8 @@
   hosts: containers
   gather_facts: false
   vars:
-    execute: "docker compose exec -T -u root {{ inventory_hostname }}"
+    docker_cli: docker
+    execute: "{{ docker_cli }} compose exec -T -u root {{ inventory_hostname }}"
   tasks:
     - name: Check for the procps package
       ansible.builtin.command: >-
@@ -12,7 +13,7 @@
         else dpkg -s procps 2>/dev/null | grep -q "Status: install ok installed"; fi'
       register: installed
       changed_when: false
-      failed_when: installed.rc not in [0, 1]
+      failed_when: installed.rc not in [0, 1] or 'Error response from daemon' in installed.stderr
 
     - name: Install missing monitoring utilities
       ansible.builtin.command: >-

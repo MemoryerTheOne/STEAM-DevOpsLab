@@ -83,6 +83,10 @@ The Angular dashboard sends requests through Nginx to PHP. PHP validates the dat
 
 Separate GitHub Actions jobs check PHP responses, the Python model, and the Angular production build. An integration job starts the services with Docker Compose, exercises the public route, and requests a correction through a browser. Ansible checks the monitoring package inside each container and verifies visibility of process memory. Repeating the playbook checks idempotence.
 
+\subsection{Local replication}
+A fresh CPU evaluation reproduced the identifiers and all four ranking metrics in all 50 CSV rows, including the sensitivity sweeps. We excluded runtime from the comparison. Five model tests passed. With all three containers healthy, the HTTP checks and a headless Edge session exercised the correction path. The first Ansible run installed process tools in the UI and model containers. The API already had them. The second run reported zero changes and zero failures on all three services.
+
+\subsection{Cloud deployment design}
 The infrastructure template specifies an Ubuntu EC2 instance with HTTP ingress. The deployment workflow uses Systems Manager to retrieve a tested revision and run Compose and Ansible. The design provides a path to deployment. The pilot contains no cloud latency, throughput, or availability measurements.
 
 \section{Conclusion}

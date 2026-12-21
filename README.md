@@ -49,6 +49,8 @@ On a Linux controller with Docker access to this same Compose project, run the f
 ansible-playbook -i ansible/inventory.ini ansible/install_monitoring.yml
 ```
 
+When running in WSL with Docker Desktop on Windows, append `-e docker_cli=docker.exe` to the playbook command if the Linux Docker socket is unavailable.
+
 The integration workflow calls backend-ci.yml and frontend-ci.yml independently on pushes and pull requests. Both must succeed before the Compose, HTTP, browser and repeated Ansible checks. Configure the stack check as a required check in GitHub branch protection. The CD workflow accepts successful main pushes only. It skips deployment until AWS_ROLE_ARN is configured.
 
 ## EC2 review environment
